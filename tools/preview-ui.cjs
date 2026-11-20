@@ -2,7 +2,7 @@
 const {chromium} = require('C:/Users/tsoul/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright');
 const path = require('node:path');
 const fs = require('node:fs');
-const outputDir = path.resolve(process.env.ORBIT_PREVIEW_OUTPUT || path.resolve(__dirname,'../output/design'));
+const outputDir = path.resolve(process.env.ORBIT_PREVIEW_OUTPUT || path.resolve(__dirname,'../docs/screenshots/design'));
 (async () => {
     const browser = await chromium.launch({executablePath:'C:/Users/tsoul/AppData/Local/BraveSoftware/Brave-Browser/Application/brave.exe',headless:true});
     const page = await browser.newPage({viewport:{width:440,height:600},deviceScaleFactor:2});
@@ -40,7 +40,7 @@ const outputDir = path.resolve(process.env.ORBIT_PREVIEW_OUTPUT || path.resolve(
             return message.type.startsWith('TRACKER_') ? {ok:true,list,inbox:[]} : message.type==='GET_JOB' ? {ok:true,job} : {ok:true,history:[]};
         }},tabs:{query:async () => []}};
     });
-    await page.goto('file:///'+path.resolve(__dirname,'../popup.html').replaceAll('\\','/'));
+    await page.goto('file:///'+path.resolve(__dirname,'../src/popup/popup.html').replaceAll('\\','/'));
     await page.waitForSelector('.anime-card');
     await page.click('[data-calendar="1"]');
     if(await page.locator('.anime-card').count() !== 1) throw new Error('Release-day filtering failed');
@@ -125,7 +125,7 @@ const outputDir = path.resolve(process.env.ORBIT_PREVIEW_OUTPUT || path.resolve(
     await page.click('[data-season="Winter"]');
     if(await page.locator('.anime-card').count()) throw new Error('Season filter did not update');
     if(errors.length) throw new Error(errors.join('\n'));
-    await page.goto('file:///'+path.resolve(__dirname,'../popup.html').replaceAll('\\','/')+'?dashboard=1');
+    await page.goto('file:///'+path.resolve(__dirname,'../src/popup/popup.html').replaceAll('\\','/')+'?dashboard=1');
     await page.setViewportSize({width:1200,height:800});
     await page.waitForSelector('.anime-card');
     if(!await page.locator('body').evaluate(body => body.classList.contains('dashboard'))) throw new Error('Dashboard mode missing');

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome to Anime Orbit</title>
+  <link rel="icon" href="../../assets/icons/icon48.png">
+  <link rel="stylesheet" href="pages.css">
+</head>
+<body class="page">
+  <main class="shell narrow">
+    <header class="page-head">
+      <img src="../../assets/icons/orbit-mark.svg" alt="" width="52" height="52">
+      <div>
+        <h1>Welcome to Anime Orbit</h1>
+        <p>Three quick choices and you're ready. You can change them later in Settings.</p>
+      </div>
+    </header>
+
+    <ol class="steps" aria-label="Setup progress">
+      <li data-step-dot="1" class="current">Quality</li>
+      <li data-step-dot="2">Downloads</li>
+      <li data-step-dot="3">Tracking</li>
+    </ol>
+
+    <section class="card" data-step="1">
+      <h2>Which quality do you prefer?</h2>
+      <p class="muted">If an episode doesn't have it, the best available one is used.</p>
+      <div class="choices" role="radiogroup" aria-label="Quality">
+        <label class="choice"><input type="radio" name="quality" value="4K"><strong>4K</strong><span>Largest files, rarely available</span></label>
+        <label class="choice"><input type="radio" name="quality" value="FHD" checked><strong>Full HD · 1080p</strong><span>Recommended</span></label>
+        <label class="choice"><input type="radio" name="quality" value="HD"><strong>HD · 720p</strong><span>Good balance of size and quality</span></label>
+        <label class="choice"><input type="radio" name="quality" value="SD"><strong>SD · 480p</strong><span>Smallest files</span></label>
+      </div>
+    </section>
+
+    <section class="card" data-step="2" hidden>
+      <h2>How should files be downloaded?</h2>
+      <div class="choices" role="radiogroup" aria-label="Download manager">
+        <label class="choice"><input type="radio" name="manager" value="browser" checked><strong>Browser downloads</strong><span>Saved by Chrome, Edge or Brave. Progress is tracked.</span></label>
+        <label class="choice"><input type="radio" name="manager" value="external"><strong>IDM / external manager</strong><span>Your download manager takes over each file.</span></label>
+      </div>
+      <label class="check"><input type="checkbox" id="organize" checked> Save into folders: <code>Anime Orbit/One Piece/One Piece - E01 [FHD].mp4</code></label>
+    </section>
+
+    <section class="card" data-step="3" hidden>
+      <h2>Track what you watch automatically?</h2>
+      <p class="muted">For anime you follow, an episode is marked watched after it has been open on WitAnime for 60% of its length. You can always mark episodes by hand too.</p>
+      <div class="choices" role="radiogroup" aria-label="Automatic watched tracking">
+        <label class="choice"><input type="radio" name="autowatch" value="on" checked><strong>Yes, track automatically</strong><span>Recommended</span></label>
+        <label class="choice"><input type="radio" name="autowatch" value="off"><strong>No, I'll mark episodes myself</strong><span>Use “Mark watched now” in the on-page panel</span></label>
+      </div>
+    </section>
+
+    <section class="card done" data-step="4" hidden>
+      <h2>You're all set ✓</h2>
+      <ol class="tips">
+        <li>Open any anime on <a href="https://witanime.site/" target="_blank" rel="noopener">WitAnime</a>. The Anime Orbit panel appears in the bottom-right corner.</li>
+        <li>Press <strong>＋ Follow</strong> to get notified about new episodes.</li>
+        <li>Press <strong>⬇ Download</strong> on an episode, or right-click any episode link.</li>
+        <li>Pin Anime Orbit to your toolbar to see your week at a glance.</li>
+      </ol>
+    </section>
+
+    <div class="nav">
+      <button class="btn secondary" id="back" hidden>Back</button>
+      <button class="btn" id="next">Continue</button>
+    </div>
+    <p class="muted small" id="message" role="status"></p>
+  </main>
+  <script src="../shared/site-config.js"></script>
+  <script src="../shared/tracker-progress.js"></script>
+  <script src="../shared/orbit-library.js"></script>
+  <script src="welcome.js"></script>
+</body>
+</html>

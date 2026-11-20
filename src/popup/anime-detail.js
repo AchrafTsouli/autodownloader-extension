@@ -65,7 +65,7 @@ $('animeDetailContent').addEventListener('click',async event => {
             if(action==='notes') $('animeDetailError').textContent='Notes saved';
         } else if(action==='refresh') {
             const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
-            if(!/^https:\/\/witanime\.site\//.test(tab?.url || '')) throw new Error('Open WitAnime in the active tab first, then refresh details.');
+            if(!isSiteUrl(tab?.url || '')) throw new Error('Open WitAnime in the active tab first, then refresh details.');
             const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},world:'MAIN',args:[item.url],func:async url => {
                 const response=await fetch(url,{credentials:'same-origin',signal:AbortSignal.timeout(15000)});
                 if(!response.ok) throw new Error(`WitAnime HTTP ${response.status}`);

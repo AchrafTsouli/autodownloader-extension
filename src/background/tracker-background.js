@@ -13,7 +13,7 @@ async function queueReleaseNotice(item, added) {
     inbox.push(notice);
     if (notice.pending && notice.mode === 'instant' && !orbitQuietNow(settings)) {
         try {
-            await chrome.notifications.create(`orbit:${item.id}`, {type:'basic',iconUrl:'icon128.png',title:item.title,
+            await chrome.notifications.create(`orbit:${item.id}`, {type:'basic',iconUrl:'/assets/icons/icon128.png',title:item.title,
                 message:`New episodes: ${notice.episodes.join(', ')}`});
             notice.pending = false;
         }catch(error) {notice.notificationError=error.message;}
@@ -27,7 +27,7 @@ async function flushReleaseNotices() {
     const pending = inbox.filter(n => n.pending && (n.mode !== 'digest' || Date.now()-n.at >= 86400000));
     if (!pending.length) return;
     try {
-        await chrome.notifications.create('orbit:inbox', {type:'basic',iconUrl:'icon128.png',title:'Anime Orbit releases',
+        await chrome.notifications.create('orbit:inbox', {type:'basic',iconUrl:'/assets/icons/icon128.png',title:'Anime Orbit releases',
             message:`${pending.reduce((total,n) => total+n.episodes.length,0)} new episodes across ${new Set(pending.map(n => n.animeId)).size} anime. Open the notification inbox.`});
     }catch(error) {
         pending.forEach(n => {n.notificationError=error.message;});
@@ -58,7 +58,7 @@ async function refreshSiteSchedule(force = false) {
     let cache = await scheduleCache();
     if (!force && (cache.nextFetch || 0) > Date.now()) return cache;
     try {
-        const response = await fetch('https://witanime.site/schedule', {credentials:'include',signal:AbortSignal.timeout(15000)});
+        const response = await fetch(`${siteOrigin()}/schedule`, {credentials:'include',signal:AbortSignal.timeout(15000)});
         if (!response.ok) throw new Error(`Schedule HTTP ${response.status}`);
         const entries = parseWitAnimeSchedule(await response.text());
         cache = {entries,capturedAt:Date.now(),source:'WitAnime',nextFetch:Date.now()+21600000};
@@ -70,6 +70,35 @@ async function refreshSiteSchedule(force = false) {
 }
 async function resolveBroadcast(item) {
     applySiteSchedule(item, await refreshSiteSchedule());
+}
+// ---- M3 Smarter new-episode checks ------------------------------------------
+// Check often around an anime's release, rarely the rest of the week:
+//  · release day ±2 h of the hour new episodes usually appear: every 10 min
+//  · rest of release day and the day after (late uploads): every 15 min
+//  · other days: every 6 h, but never sleeping past the release day's start
+//  · release day unknown: hourly, as before
+const TRACK_MINUTE = 60000, TRACK_HOUR = 3600000;
+function typicalReleaseHour(item) {
+    const hours = (item.releaseHours || []).filter(Number.isFinite);
+    if (hours.length < 2) return null;
+    const sorted = [...hours].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+}
+function nextCheckDelay(item, now = Date.now()) {
+    const day = releaseWeekday(item);
+    if (day === null) return TRACK_HOUR;
+    const date = new Date(now);
+    const today = date.getDay();
+    if (today === day) {
+        const typical = typicalReleaseHour(item);
+        const hourNow = date.getHours() + date.getMinutes() / 60;
+        return typical !== null && Math.abs(hourNow - typical) <= 2 ? 10 * TRACK_MINUTE : 15 * TRACK_MINUTE;
+    }
+    if (today === (day + 1) % 7) return 15 * TRACK_MINUTE;
+    const releaseStart = new Date(date);
+    releaseStart.setHours(0, 0, 0, 0);
+    releaseStart.setDate(releaseStart.getDate() + ((day - today + 7) % 7));
+    return Math.max(15 * TRACK_MINUTE, Math.min(6 * TRACK_HOUR, releaseStart.getTime() - now));
 }
 function updateWatched(item, value) {
     const watched = Number(value);
@@ -87,7 +116,7 @@ function serializeTracker(action) {
 }
 function validateAnimeUrl(value) {
     const url = new URL(value);
-    if (url.protocol !== 'https:' || url.hostname !== 'witanime.site'
+    if (url.protocol !== 'https:' || url.origin !== siteOrigin()
         || !/^\/anime\/[^/]+\/?$/.test(url.pathname)) throw new Error('Open a WitAnime anime page to follow it');
     return url.origin + url.pathname.replace(/\/$/, '');
 }
@@ -98,12 +127,128 @@ function episodeLinks(html, animeUrl) {
         try {
             const url = new URL(match[1].replace(/&amp;/g, '&'), animeUrl);
             const route = url.pathname.match(/^\/watch\/([^/]+)\/(\d+)\/?$/);
-            if (url.origin === 'https://witanime.site' && route?.[1] === slug) {
+            if (url.origin === new URL(animeUrl).origin && route?.[1] === slug) {
                 episodes.set(Number(route[2]), url.href);
             }
         } catch {}
     }
     return [...episodes].sort((a, b) => a[0] - b[0]);
+}
+// Set (not toggle) one episode, e.g. automatic "watched" from the episode
+// page or a keyboard shortcut. The page exists, so record it as known.
+function setEpisodeWatched(item, number, watchedValue) {
+    if (!Number.isInteger(number) || number < 1 || number > 100000 || typeof watchedValue !== 'boolean') throw new Error('Invalid episode');
+    if (!item.knownEpisodes.includes(number)) {
+        item.knownEpisodes = [...item.knownEpisodes, number].sort((a,b) => a-b);
+        item.latest = item.knownEpisodes.at(-1);
+        item.latestUrl = `${item.url.replace('/anime/','/watch/')}/${item.latest}`;
+    }
+    const watched = new Set(item.watchedEpisodes);
+    if (watchedValue) watched.add(number); else watched.delete(number);
+    item.watchedEpisodes = [...watched].sort((a,b) => a-b);
+    item.watched = item.watchedEpisodes.length;
+}
+// Mark one episode of a followed anime (by URL); returns the item or null.
+function markEpisodeByUrl(animeUrl, number, watchedValue) {
+    return serializeTracker(async () => {
+        const list = await watchlist();
+        const item = list.find(entry => entry.url === validateAnimeUrl(animeUrl));
+        if (!item) return null;
+        const before = [...item.watchedEpisodes];
+        setEpisodeWatched(item, number, watchedValue);
+        recordWatchChanges(item, before);
+        await chrome.storage.local.set({[WATCHLIST_KEY]:list});
+        return item;
+    });
+}
+function currentSeasonInfo(date = new Date()) {
+    return {season:['Winter','Spring','Summer','Fall'][Math.floor(date.getMonth() / 3)], year:date.getFullYear()};
+}
+// Adds a followed anime to `list` (caller saves). Shared by every Follow button.
+async function followAnime(list, raw) {
+    const url = validateAnimeUrl(raw.url);
+    if (list.some(item => item.url === url)) throw new Error('This anime is already followed');
+    if (!/^\d{4}$/.test(String(raw.year)) || !['Winter', 'Spring', 'Summer', 'Fall'].includes(raw.season)) {
+        throw new Error('Choose a valid season and year');
+    }
+    const episodes = (raw.episodes || []).filter(Number.isInteger).filter(number => number > 0);
+    if (!episodes.length) throw new Error('No episodes found to establish a notification baseline');
+    const followed = { id: crypto.randomUUID(), url, title: String(raw.title).slice(0, 150),
+        poster: isSiteImage(raw.poster || '') ? raw.poster : '',
+        season: raw.season, year: Number(raw.year), knownEpisodes: episodes,
+        latest: Math.max(...episodes), latestUrl: `${url.replace('/anime/', '/watch/')}/${Math.max(...episodes)}`, watched: 0, watchedEpisodes:[],
+        description:String(raw.description || '').slice(0,3000),notes:'',favorite:false,
+        releaseDay:null, broadcast:null, scheduleCheckedAt:Date.now(),
+        paused: false, checkedAt: Date.now(), nextCheck: Date.now() + 3600000 };
+    try { await resolveBroadcast(followed); } catch (error) { followed.scheduleError = error.message; }
+    list.push(migrateLibraryItem(followed));
+    return followed;
+}
+function decodeHtml(text) {
+    return String(text || '').replace(/&quot;/g,'"').replace(/&#0?39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+}
+// Reads title, poster, description and episodes from an anime page's HTML.
+function parseAnimePage(html, animeUrl) {
+    const h1 = html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1]?.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const slug = new URL(animeUrl).pathname.split('/').pop();
+    const title = decodeHtml(h1) || slug.split('-').map(word => word && word[0].toUpperCase() + word.slice(1)).join(' ');
+    const poster = html.match(sitePosterPattern())?.[0] || '';
+    const description = decodeHtml(html.match(/<meta\s+name=["']description["']\s+content=["']([^"']*)/i)?.[1]);
+    return {url:animeUrl, title, poster, description, episodes:episodeLinks(html, animeUrl).map(([number]) => number)};
+}
+// M9: results of WitAnime's full search page (/search?q=…).
+function parseSearchPage(html, origin) {
+    const results = [], seen = new Set();
+    for (const match of html.matchAll(/<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+        let url;
+        try { url = new URL(decodeHtml(match[1]), origin); } catch { continue; }
+        const route = url.pathname.match(/^\/(anime|movie)\/([^/]+)\/?$/);
+        if (url.origin !== origin || !route || seen.has(url.pathname)) continue;
+        const img = match[2].match(/<img\b[^>]*>/i)?.[0] || '';
+        const title = decodeHtml(img.match(/\balt=["']([^"']*)["']/i)?.[1] || '').trim();
+        if (!title) continue; // navigation links, not result cards
+        seen.add(url.pathname);
+        results.push({ title, url: url.origin + url.pathname.replace(/\/$/, ''), poster: img.match(/\bsrc=["']([^"']+)["']/i)?.[1] || '',
+            type: route[1] === 'movie' ? 'Movie' : 'Anime' });
+    }
+    return results;
+}
+async function searchSite(query) {
+    const q = String(query || '').trim().slice(0, 80);
+    if (q.length < 2) return [];
+    const origin = siteOrigin();
+    let results = null;
+    try {
+        // The site's own quick search (needs your WitAnime session).
+        const response = await fetch(`${origin}/search/suggest?q=${encodeURIComponent(q)}`, { credentials: 'include', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+        if (response.ok) {
+            const data = await response.json();
+            results = (data.results || []).map(r => ({ title: String(r.title || ''), url: String(r.url || ''), poster: String(r.poster || ''),
+                type: /\/movie\//.test(r.url || '') ? 'Movie' : 'Anime' })).filter(r => r.title && isSiteUrl(r.url));
+        }
+    } catch {}
+    if (!results) {
+        const response = await fetch(`${origin}/search?q=${encodeURIComponent(q)}`, { credentials: 'include', signal: AbortSignal.timeout(15000) });
+        if (!response.ok) throw new Error(`WitAnime search failed (HTTP ${response.status})`);
+        results = parseSearchPage(await response.text(), origin);
+    }
+    const followed = new Set((await watchlist()).map(item => item.url));
+    return results.slice(0, 12).map(r => ({ ...r, poster: isSiteImage(r.poster) ? r.poster : '', following: followed.has(r.url.replace(/\/$/, '')) }));
+}
+// Follow an anime from its URL alone (context menu, schedule page, search, import).
+function followFromUrl(animeUrl, extra = {}) {
+    return serializeTracker(async () => {
+        const url = validateAnimeUrl(animeUrl);
+        const list = await watchlist();
+        const existing = list.find(item => item.url === url);
+        if (existing) return {item:existing, already:true};
+        const response = await fetch(url, {credentials:'include', signal:AbortSignal.timeout(20000)});
+        if (!response.ok) throw new Error(`Could not open the anime page (HTTP ${response.status})`);
+        const page = parseAnimePage(await response.text(), url);
+        const item = await followAnime(list, {...page, ...currentSeasonInfo(), ...extra});
+        await chrome.storage.local.set({[WATCHLIST_KEY]:list});
+        return {item, already:false};
+    });
 }
 async function watchlist() {
     const list = (await chrome.storage.local.get(WATCHLIST_KEY))[WATCHLIST_KEY] || [];
@@ -139,7 +284,12 @@ async function checkTrackedAnime(item) {
     item.latest = item.knownEpisodes.at(-1);
     item.latestUrl = episodes.find(([number]) => number === item.latest)?.[1]
         || item.latestUrl || `${item.url.replace('/anime/','/watch/')}/${item.latest}`;
-    if(added.length) item.lastReleaseObservedAt=Date.now();
+    if(added.length) {
+        item.lastReleaseObservedAt=Date.now();
+        // Learn when this anime usually appears (local hour, last 8 releases).
+        const seen=new Date();
+        item.releaseHours=[...(item.releaseHours || []), seen.getHours()+seen.getMinutes()/60].slice(-8);
+    }
     item.checkedAt = Date.now();
     item.error = null;
     return added;
@@ -154,7 +304,7 @@ async function trackerTick() {
     const item = list.filter(entry => !entry.paused && !entry.archived && !['Dropped','Completed'].includes(entry.watchStatus) && (entry.nextCheck || 0) <= Date.now())
         .sort((a, b) => (a.nextCheck || 0) - (b.nextCheck || 0))[0];
     if (!item) return;
-    item.nextCheck = Date.now() + 3600000;
+    item.nextCheck = Date.now() + nextCheckDelay(item);
     let added=[];
     try { added=await checkTrackedAnime(item); }
     catch (error) { item.error = error.message; item.attemptedAt = Date.now(); }
@@ -163,12 +313,10 @@ async function trackerTick() {
     await chrome.storage.local.set({ [WATCHLIST_KEY]: list });
     if(item.autoDownload && added.length) {
         try {
-            const stored=await chrome.storage.local.get('autoDownloaderPrefs');
-            const prefs=validateOrbitPreferences(stored.autoDownloaderPrefs);
             const candidates=added.filter(([n]) => !item.downloadedEpisodes.includes(n)).slice(0,item.autoDownloadLimit || 1);
             if(candidates.length) {
-                await startDownloadJob({episodes:candidates.map(([number,url]) => ({number,url})),options:{quality:prefs.quality || 'FHD',host:prefs.host || 'auto',version:prefs.version || null,lang:prefs.language || null,
-                    downloadManager:prefs.downloadManager || 'browser',fallbackMode:prefs.fallbackMode || 'fallback',hostPriority:(prefs.hostOrder || '').split(',').map(s => normalizeHostLabel(s.trim())).filter(s => HOST_PRIORITY.includes(s))}});
+                const queued=await quickDownload({episodes:candidates.map(([number,url]) => ({number,url})),title:item.title,force:true});
+                if(!queued.ok) throw new Error(queued.error || 'Could not queue the download');
                 item.autoDownloadMessage=`Queued newly discovered episodes ${candidates.map(([n]) => n).join(', ')}. ${Math.max(0,added.length-candidates.length)} not queued by limit/duplicate rules.`;
             }
         }catch(error) {item.autoDownloadMessage=`Automatic download not started: ${error.message}. Use manual download to retry.`;}
@@ -181,7 +329,7 @@ chrome.alarms.onAlarm.addListener(alarm => {
 });
 chrome.notifications.onClicked.addListener(id => {
     if (!id.startsWith('orbit:')) return;
-    if (id === 'orbit:inbox') { chrome.tabs.create({url:chrome.runtime.getURL('popup.html?dashboard=1&inbox=1')}); return; }
+    if (id === 'orbit:inbox') { chrome.tabs.create({url:chrome.runtime.getURL('src/popup/popup.html?dashboard=1&inbox=1')}); return; }
     watchlist().then(list => {
         const item = list.find(entry => `orbit:${entry.id}` === id);
         if (item) chrome.tabs.create({ url: item.latestUrl || item.url });
@@ -192,7 +340,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     serializeTracker(async () => {
         const list = await watchlist();
         if (message.type === 'TRACKER_LIBRARY') {
-            if (sender.id !== chrome.runtime.id || sender.url?.split(/[?#]/)[0]!==chrome.runtime.getURL('popup.html')) throw new Error('Open Anime Orbit to manage library data');
+            if (sender.id !== chrome.runtime.id || !['src/popup/popup.html','src/pages/settings.html'].map(page => chrome.runtime.getURL(page)).includes(sender.url?.split(/[?#]/)[0])) throw new Error('Open Anime Orbit to manage library data');
             if (message.action === 'export') {
                 const stored=await chrome.storage.local.get(['autoDownloaderPrefs','animeOrbitPresets']);
                 return {ok:true,list,backup:{format:'anime-orbit',schema:1,exportedAt:Date.now(),list,settings:await orbitSettings(),preferences:validateOrbitPreferences(stored.autoDownloaderPrefs),presets:validateOrbitPresets(stored.animeOrbitPresets)}};
@@ -238,6 +386,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
             }
             throw new Error('Unknown library action');
         }
+        if (message.type === 'TRACKER_FOLLOWED_URLS') return {ok:true, urls:list.map(item => item.url)};
+        if (message.type === 'TRACKER_PAGE_STATE') {
+            // Small summary for the buttons shown on WitAnime pages.
+            const settings = await orbitSettings();
+            let url;
+            try { url = validateAnimeUrl(message.url); } catch { return {ok:true,item:null,autoWatch:settings.autoWatch,theme:settings.theme}; }
+            const item = list.find(entry => entry.url === url);
+            return {ok:true, autoWatch:settings.autoWatch, theme:settings.theme, item:item ? {
+                id:item.id, title:item.title, watchedEpisodes:item.watchedEpisodes, knownEpisodes:item.knownEpisodes,
+                downloadedEpisodes:item.downloadedEpisodes, episodeMinutes:item.episodeMinutes
+            } : null};
+        }
         if (message.type === 'TRACKER_GET') {
             const cache = await scheduleCache();
             list.forEach(item => applySiteSchedule(item,cache));
@@ -245,8 +405,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
             return {ok:true,list,schedule:cache};
         }
         if (message.type === 'TRACKER_SCHEDULE_SYNC') {
-            const ownPopup = sender.id === chrome.runtime.id && sender.url?.split('?')[0] === chrome.runtime.getURL('popup.html');
-            if (!ownPopup && !/^https:\/\/witanime\.site\//.test(sender.tab?.url || '')) throw new Error('Schedule sync requires a WitAnime tab');
+            const ownPopup = sender.id === chrome.runtime.id && sender.url?.split('?')[0] === chrome.runtime.getURL('src/popup/popup.html');
+            if (!ownPopup && !isSiteUrl(sender.tab?.url || '')) throw new Error('Schedule sync requires a WitAnime tab');
             const entries = {};
             for (const [url,day] of Object.entries(message.entries || {})) {
                 if (Number.isInteger(day) && day >= 0 && day <= 6) entries[validateAnimeUrl(url)] = day;
@@ -259,22 +419,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
             return {ok:true,list,schedule:cache};
         }
         if (message.type === 'TRACKER_FOLLOW') {
-            const url = validateAnimeUrl(message.item.url);
-            if (list.some(item => item.url === url)) throw new Error('This anime is already followed');
-            if (!/^\d{4}$/.test(String(message.item.year)) || !['Winter', 'Spring', 'Summer', 'Fall'].includes(message.item.season)) {
-                throw new Error('Choose a valid season and year');
-            }
-            const episodes = message.item.episodes.filter(Number.isInteger).filter(number => number > 0);
-            if (!episodes.length) throw new Error('No episodes found to establish a notification baseline');
-            const followed = { id: crypto.randomUUID(), url, title: String(message.item.title).slice(0, 150),
-                poster: /^https:\/\/images\.witanime\.site\//.test(message.item.poster || '') ? message.item.poster : '',
-                season: message.item.season, year: Number(message.item.year), knownEpisodes: episodes,
-                latest: Math.max(...episodes), latestUrl: `${url.replace('/anime/', '/watch/')}/${Math.max(...episodes)}`, watched: 0, watchedEpisodes:[],
-                description:String(message.item.description || '').slice(0,3000),notes:'',favorite:false,
-                releaseDay:null, broadcast:null, scheduleCheckedAt:Date.now(),
-                paused: false, checkedAt: Date.now(), nextCheck: Date.now() + 3600000 };
-            try { await resolveBroadcast(followed); } catch (error) { followed.scheduleError = error.message; }
-            list.push(followed);
+            await followAnime(list, message.item);
         } else if (message.type === 'TRACKER_UPDATE') {
             const item = list.find(entry => entry.id === message.id);
             if (!item) throw new Error('Anime not found');
@@ -299,6 +444,16 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
                 }
             }
             else if (message.action === 'archive') item.archived=!item.archived;
+            else if (message.action === 'import_progress') {
+                // L2: progress from MyAnimeList/AniList = "first N episodes watched".
+                const count = Number(message.watched);
+                if (!Number.isInteger(count) || count < 0 || count > 100000 || !ORBIT_STATUSES.includes(message.status)) throw new Error('Invalid imported progress');
+                item.watchedEpisodes = availableEpisodes(item).slice(0, count);
+                item.watched = item.watchedEpisodes.length;
+                item.watchStatus = message.status;
+                if (Number.isInteger(message.rating) && message.rating >= 1 && message.rating <= 10) item.rating = message.rating;
+            }
+            else if (message.action === 'download_prefs') item.downloadPrefs=validateAnimeDownloadPrefs(message.prefs);
             else if (message.action === 'auto_download') {
                 if(typeof message.enabled!=='boolean' || !Number.isInteger(message.limit) || message.limit<1 || message.limit>5) throw new Error('Choose an automatic-download limit from 1 to 5');
                 item.autoDownload=message.enabled;item.autoDownloadLimit=message.limit;
@@ -342,6 +497,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
                 item.watchedEpisodes = availableEpisodes(item); item.watched = item.watchedEpisodes.length;
             }
             else if (message.action === 'episodes_clear') { item.watchedEpisodes=[]; item.watched=0; }
+            else if (message.action === 'episode_mark') setEpisodeWatched(item, message.episode, message.watched);
             else if (message.action === 'episodes_set') {
                 const available = availableEpisodes(item);
                 if (!Array.isArray(message.episodes) || message.episodes.some(number => !available.includes(number))) throw new Error('Invalid watched episode selection');
@@ -361,7 +517,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
             }
             else if (message.action === 'check') item.nextCheck = Date.now();
             else throw new Error('Unknown tracker action');
-            if (['watched','episode_toggle','episodes_all','episodes_clear','episodes_set'].includes(message.action)) recordWatchChanges(item,before);
+            if (['watched','episode_toggle','episodes_all','episodes_clear','episodes_set','episode_mark','import_progress'].includes(message.action)) recordWatchChanges(item,before);
         } else throw new Error('Unknown tracker command');
         await chrome.storage.local.set({ [WATCHLIST_KEY]: list });
         return { ok: true, list };

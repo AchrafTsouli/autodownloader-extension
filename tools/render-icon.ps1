@@ -26,6 +26,6 @@ foreach ($size in @(16, 48, 128)) {
     $points = [System.Drawing.PointF[]]@([System.Drawing.PointF]::new(52,45), [System.Drawing.PointF]::new(82,65), [System.Drawing.PointF]::new(52,85))
     $graphics.FillPolygon([System.Drawing.Brushes]::White, $points)
     $graphics.FillEllipse($mint, 91, 13, 22, 22)
-    $bitmap.Save((Join-Path $PSScriptRoot "..\icon$size.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+    $bitmap.Save((Join-Path $PSScriptRoot "..\assets\icons\icon$size.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     $orbit.Dispose(); $ring.Dispose(); $mint.Dispose(); $violet.Dispose(); $graphics.Dispose(); $bitmap.Dispose()
 }

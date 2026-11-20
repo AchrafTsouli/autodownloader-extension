@@ -9,8 +9,9 @@ function parseWitAnimeSchedule(html) {
         seen.add(name);
         for (const link of section[2].matchAll(/href\s*=\s*["']([^"']+)["']/gi)) {
             try {
-                const url = new URL(link[1].replace(/&amp;/g,'&'), 'https://witanime.site');
-                if (url.origin !== 'https://witanime.site' || !/^\/anime\/[^/]+\/?$/.test(url.pathname)) continue;
+                const base = typeof siteOrigin === 'function' ? siteOrigin() : location.origin;
+                const url = new URL(link[1].replace(/&amp;/g,'&'), base);
+                if (url.origin !== base || !/^\/anime\/[^/]+\/?$/.test(url.pathname)) continue;
                 const canonical = url.origin+url.pathname.replace(/\/$/,'');
                 if (entries[canonical] !== undefined && entries[canonical] !== days[name]) throw new Error('Conflicting WitAnime schedule days');
                 entries[canonical] = days[name];

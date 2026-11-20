@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anime Orbit Settings</title>
+  <link rel="icon" href="../../assets/icons/icon48.png">
+  <link rel="stylesheet" href="pages.css">
+</head>
+<body class="page">
+  <main class="shell">
+    <header class="page-head">
+      <img src="../../assets/icons/orbit-mark.svg" alt="" width="52" height="52">
+      <div class="grow">
+        <h1>Settings</h1>
+        <p>Everything Anime Orbit can do for you, in one place. Changes save automatically.</p>
+      </div>
+    </header>
+    <p class="saved-toast" id="savedToast" role="status" aria-live="polite"></p>
+
+    <div class="grid-2">
+      <!-- Downloads -->
+      <section class="card" aria-labelledby="downloadsTitle">
+        <h2 id="downloadsTitle">Downloads</h2>
+        <p class="muted small">Used by the on-page buttons, right-click menu, shortcuts and “Download next”. The popup's download form starts from these too.</p>
+        <div class="row">
+          <label class="field grow">Quality<select id="prefQuality"><option value="4K">4K</option><option value="FHD">Full HD · 1080p</option><option value="HD">HD · 720p</option><option value="SD">SD · 480p</option></select></label>
+          <label class="field grow">Download with<select id="prefManager"><option value="browser">Browser downloads</option><option value="external">IDM / external manager</option></select></label>
+        </div>
+        <div class="row">
+          <label class="field grow">Preferred host<select id="prefHost"></select></label>
+          <label class="field grow">If that quality is missing<select id="prefFallback"><option value="fallback">Use the best available</option><option value="lower">Only same or lower quality</option><option value="smallest">Prefer smallest available</option><option value="strict">Skip that episode</option></select></label>
+        </div>
+        <label class="field" id="hostOrderLabel">Automatic host order</label>
+        <ol class="host-order" id="hostOrderList" aria-labelledby="hostOrderLabel"></ol>
+        <p class="muted small">Tried top to bottom. Hosts that recently asked for a captcha are tried last automatically.</p>
+        <label class="field">Episodes at once<select id="prefConcurrency"><option value="1">1 (most reliable)</option><option value="2">2 (faster for slow hosts like Mega)</option></select></label>
+        <label class="check"><input type="checkbox" id="prefOrganize"> Save as <code>Anime Orbit/Title/Title - E01 [FHD].mp4</code></label>
+        <label class="check"><input type="checkbox" id="setAutoRetry"> Retry failed downloads once, 30 minutes later</label>
+        <h3>Download window</h3>
+        <label class="check"><input type="checkbox" id="setWindow"> Only start downloads during these hours</label>
+        <div class="row">
+          <label class="field grow">From hour<input type="number" id="setWindowStart" min="0" max="23"></label>
+          <label class="field grow">Until hour<input type="number" id="setWindowEnd" min="0" max="23"></label>
+        </div>
+        <p class="muted small">Downloads you ask for outside these hours wait in the waiting list and start when the window opens, e.g. 1 → 7 for night-time only. Pressing Start in the popup always starts right away.</p>
+        <h3>Cleanup</h3>
+        <label class="check"><input type="checkbox" id="setCleanup"> When I finish an episode, offer to delete its downloaded file</label>
+        <p class="muted small">Off by default. A notification asks first; nothing is ever deleted without your click. Anime details also have “Delete watched files…”.</p>
+        <h3>Host scoreboard</h3>
+        <p class="muted small">How each download host has performed for you. Hosts that fail at least half the time (after 3 tries) are tried later; hosts that recently showed a captcha are tried last.</p>
+        <table id="hostTable"><thead><tr><th scope="col">Host</th><th scope="col">Tries</th><th scope="col">Success</th><th scope="col">Avg. start</th><th scope="col">Status</th></tr></thead><tbody></tbody></table>
+        <button class="btn secondary" id="resetHostStats" style="margin-top:10px">Reset scoreboard</button>
+        <div id="downloadExtras"></div>
+      </section>
+
+      <!-- Tracking -->
+      <section class="card" aria-labelledby="trackingTitle">
+        <h2 id="trackingTitle">Tracking &amp; notifications</h2>
+        <label class="check"><input type="checkbox" id="setAutoWatch"> Mark followed episodes watched automatically <span class="muted small">(after 60% of the episode's length on its page)</span></label>
+        <label class="check"><input type="checkbox" id="setBadge"> Show the unwatched count on the toolbar icon</label>
+        <label class="check"><input type="checkbox" id="setWeekly"> Weekly summary notification on Sundays</label>
+        <label class="check"><input type="checkbox" id="setQuiet"> Quiet hours: hold notifications</label>
+        <div class="row">
+          <label class="field grow">From hour<input type="number" id="setQuietStart" min="0" max="23"></label>
+          <label class="field grow">Until hour<input type="number" id="setQuietEnd" min="0" max="23"></label>
+        </div>
+        <h3>Appearance</h3>
+        <div class="row">
+          <label class="field grow">Theme<select id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select></label>
+          <label class="field grow">Density<select id="setDensity"><option value="comfortable">Comfortable</option><option value="compact">Compact</option></select></label>
+        </div>
+        <label class="check"><input type="checkbox" id="setSpoiler"> Hide synopsis and episode notes by default</label>
+        <h3>Shortcuts &amp; setup</h3>
+        <p class="muted small"><kbd>Alt+Shift+D</kbd> download episode · <kbd>Alt+Shift+W</kbd> mark watched · <kbd>Alt+Shift+N</kbd> next episode</p>
+        <div class="row">
+          <button class="btn secondary" id="openShortcuts">Change shortcuts</button>
+          <button class="btn secondary" id="runSetup">Run first-time setup again</button>
+        </div>
+      </section>
+
+      <!-- Site -->
+      <section class="card" id="siteSection" aria-labelledby="siteTitle">
+        <h2 id="siteTitle">WitAnime address</h2>
+        <p class="muted small">If WitAnime moves to a new address, enter it here. Your library and download history can move with it.</p>
+        <label class="field">Address<input id="siteOrigin" type="url" placeholder="https://witanime.site" autocomplete="off"></label>
+        <label class="check"><input id="siteMigrate" type="checkbox" checked> Move my library and download history to the new address</label>
+        <div class="row">
+          <button class="btn" id="saveSite">Save address</button>
+          <button class="btn secondary" id="resetSite">Use witanime.site</button>
+        </div>
+        <p class="muted small" id="siteMessage" role="status"></p>
+        <h3>Compatibility check</h3>
+        <p class="muted small">Checks that WitAnime still works the way Anime Orbit expects: pages, episode lists, download links and the schedule. Opens one background tab for a few seconds.</p>
+        <button class="btn secondary" id="runCheck">Check compatibility</button>
+        <ul class="status-list" id="checkResults" aria-live="polite"></ul>
+      </section>
+
+      <!-- Library data -->
+      <section class="card" aria-labelledby="dataTitle">
+        <h2 id="dataTitle">Your library data</h2>
+        <h3>Backup</h3>
+        <div class="row">
+          <button class="btn" id="backupExport">Export backup</button>
+          <button class="btn secondary" id="backupRecovery">Recover pre-import data</button>
+          <button class="btn secondary" id="undoRemove">Undo last unfollow</button>
+        </div>
+        <label class="field">Restore a backup (JSON, max 10 MB)<input id="backupFile" type="file" accept=".json,application/json"></label>
+        <label class="check"><input id="backupReplace" type="checkbox"> Replace my library instead of adding new anime</label>
+        <button class="btn secondary" id="backupImport">Preview and restore</button>
+        <p class="muted small">Merging keeps your existing titles. Replacing asks first and saves a recovery copy. Backups include your private notes and history.</p>
+        <h3>Move between computers (optional)</h3>
+        <p class="muted small">Uses your browser's sync account if you're signed in. Includes titles, progress, private notes and history. Nothing uploads automatically. Maximum about 90 KB, so keep a file backup too.</p>
+        <div class="row">
+          <button class="btn secondary" id="syncUpload">Upload library to browser sync</button>
+          <button class="btn secondary" id="syncDownload">Restore from browser sync</button>
+        </div>
+        <h3>Export</h3>
+        <div class="row">
+          <button class="btn secondary" id="exportCalendar">Release calendar (.ics)</button>
+          <button class="btn secondary" id="exportDiagnostics">Privacy-safe diagnostics</button>
+        </div>
+        <p class="muted small">Calendar entries are weekly all-day estimates. Diagnostics contain counts only: no titles, links, notes or history.</p>
+        <p class="muted small" id="dataMessage" role="status"></p>
+      </section>
+    </div>
+
+    <!-- L2 Import -->
+    <section class="card" aria-labelledby="importTitle">
+      <h2 id="importTitle">Import from MyAnimeList or AniList</h2>
+      <p class="muted small">Brings your list and progress over: each anime is found on WitAnime, you check the matches, then it's followed with your watched episodes, status and score. Read-only: nothing is changed on MyAnimeList or AniList.</p>
+      <div class="grid-2">
+        <div>
+          <h3>MyAnimeList</h3>
+          <p class="muted small">On MyAnimeList: Profile → <strong>Export</strong> → Anime list, then unzip the file.</p>
+          <label class="field">Export file (.xml)<input id="malFile" type="file" accept=".xml,text/xml,application/xml"></label>
+        </div>
+        <div>
+          <h3>AniList</h3>
+          <p class="muted small">Your list must be public. Only the username is sent to AniList.</p>
+          <div class="row"><label class="field grow">Username<input id="anilistUser" type="text" autocomplete="off" placeholder="your-name"></label><button class="btn secondary" id="anilistLoad" style="align-self:flex-end;margin-bottom:10px">Load</button></div>
+        </div>
+      </div>
+      <fieldset class="status-filter" id="importStatuses">
+        <legend class="muted small">Import anime that are</legend>
+        <label class="check"><input type="checkbox" value="Watching" checked> Watching</label>
+        <label class="check"><input type="checkbox" value="Rewatching" checked> Rewatching</label>
+        <label class="check"><input type="checkbox" value="On hold" checked> On hold</label>
+        <label class="check"><input type="checkbox" value="Planning" checked> Plan to watch</label>
+        <label class="check"><input type="checkbox" value="Completed"> Completed</label>
+        <label class="check"><input type="checkbox" value="Dropped"> Dropped</label>
+      </fieldset>
+      <p class="muted small" id="importMessage" role="status" aria-live="polite"></p>
+      <div id="importReview" hidden>
+        <table>
+          <thead><tr><th scope="col"><span class="sr-only">Import</span></th><th scope="col">Your list</th><th scope="col">On WitAnime</th><th scope="col">Match</th></tr></thead>
+          <tbody id="importRows"></tbody>
+        </table>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="importRun">Import selected</button>
+          <button class="btn secondary" id="importCancel">Cancel</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="../shared/site-config.js"></script>
+  <script src="../shared/host-config.js"></script>
+  <script src="../shared/tracker-schedule.js"></script>
+  <script src="../shared/tracker-progress.js"></script>
+  <script src="../shared/orbit-library.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

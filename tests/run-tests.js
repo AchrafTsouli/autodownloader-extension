@@ -4,6 +4,15 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const root = path.resolve(__dirname, '..');
+// Extension files live under src/; tests refer to them by file name.
+const SOURCE_FILES = {};
+(function index(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) index(full); else SOURCE_FILES[entry.name] = full;
+    }
+})(path.join(root, 'src'));
+const srcFile = name => SOURCE_FILES[name] || path.join(root, name);
 
 function eventStub() {
     return { addListener() {}, removeListener() {} };
@@ -11,9 +20,10 @@ function eventStub() {
 
 function testHostSelection() {
     const source = [
-        fs.readFileSync(path.join(root, 'host-config.js'), 'utf8'),
-        fs.readFileSync(path.join(root, 'background.js'), 'utf8'),
-        'globalThis.testApi = { buildDownloadChoices, chooseDownload, qualityOrder };'
+        fs.readFileSync(srcFile('site-config.js'), 'utf8'),
+        fs.readFileSync(srcFile('host-config.js'), 'utf8'),
+        fs.readFileSync(srcFile('background.js'), 'utf8'),
+        'globalThis.testApi = { buildDownloadChoices, chooseDownload, qualityOrder, organizedFileName, slugFromEpisodeUrl, titleFromSlug, normalizeSiteOrigin, isSiteUrl, isSiteImage, setOrigin: value => { currentSiteOrigin = value; } };'
     ].join('\n');
     const sandbox = {
         console,
@@ -57,6 +67,47 @@ function testHostSelection() {
     assert.equal(buildDownloadChoices(downloads, {
         quality: 'HD', host: 'auto', fallbackMode: 'fallback', hostPriority: []
     }).some(choice => choice.item.host === 'send'), false, 'automatic mode must skip manual hosts');
+    const { organizedFileName, slugFromEpisodeUrl, titleFromSlug } = sandbox.testApi;
+    assert.equal(organizedFileName({title:'One Piece',episode:5,quality:'FHD'},'op_ep5.MKV'),
+        'Anime Orbit/One Piece/One Piece - E05 [FHD].mkv', 'downloads are saved into a per-anime folder');
+    assert.equal(organizedFileName({title:'Re:Zero / Part?',episode:1100,quality:'HD'},'x.mp4'),
+        'Anime Orbit/Re Zero Part/Re Zero Part - E1100 [HD].mp4', 'characters Windows forbids are removed');
+    assert.equal(organizedFileName({title:'Chao',episode:1,quality:'FHD',movie:true},'chao.mp4'),
+        'Anime Orbit/Chao/Chao [FHD].mp4', 'movies have no episode number');
+    assert.equal(organizedFileName({title:'X',episode:1},'download.html'),null,'non-video files keep their own name');
+    assert.equal(organizedFileName(null,'a.mp4'),null,'organizing can be turned off');
+    assert.equal(slugFromEpisodeUrl('https://witanime.site/watch/one-piece/1100'),'one-piece');
+    assert.equal(slugFromEpisodeUrl('https://witanime.site/watch/movie/chao'),'chao');
+    assert.equal(titleFromSlug('steel-ball-run'),'Steel Ball Run');
+    const { normalizeSiteOrigin, isSiteUrl, isSiteImage, setOrigin } = sandbox.testApi;
+    assert.equal(normalizeSiteOrigin('witanime.example/anime/x'),'https://witanime.example','bare host names become https origins');
+    assert.throws(() => normalizeSiteOrigin('http://witanime.example'),/https/,'only https addresses are accepted');
+    assert.equal(isSiteUrl('https://witanime.site/watch/x/1'),true);
+    assert.equal(isSiteUrl('https://evil.example/watch/x/1'),false);
+    assert.equal(isSiteImage('https://images.witanime.site/posters/a.jpg'),true);
+    setOrigin('https://witanime.example');
+    assert.equal(isSiteUrl('https://witanime.site/watch/x/1'),false,'a changed address replaces the old one');
+    assert.equal(isSiteImage('https://images.witanime.example/posters/a.jpg'),true);
+    setOrigin('https://witanime.site');
+    const order = options => [...buildDownloadChoices(downloads, options).map(choice => choice.item.host)];
+    assert.deepEqual(order({
+        quality: 'FHD', host: 'auto', fallbackMode: 'strict', hostPriority: [], captchaHosts: ['mediafire']
+    }), ['workupload', 'mediafire'], 'hosts that recently showed a captcha must be tried last');
+    assert.deepEqual(order({
+        quality: 'FHD', host: 'mediafire', fallbackMode: 'fallback', hostPriority: [], captchaHosts: ['mediafire']
+    }).slice(0, 2), ['mediafire', 'workupload'], 'an explicitly chosen host stays first despite captchas');
+    assert.deepEqual(order({
+        quality: 'FHD', host: 'auto', fallbackMode: 'strict', hostPriority: []
+    }), ['mediafire', 'workupload'], 'without captcha history the normal priority applies');
+    assert.deepEqual(order({
+        quality: 'FHD', host: 'auto', fallbackMode: 'strict', hostPriority: [], hostStats: {mediafire:{ok:1,fail:3}}
+    }), ['workupload', 'mediafire'], 'a host that keeps failing moves below reliable ones');
+    assert.deepEqual(order({
+        quality: 'FHD', host: 'auto', fallbackMode: 'strict', hostPriority: [], hostStats: {mediafire:{ok:0,fail:2}}
+    }), ['mediafire', 'workupload'], 'two failures are not enough evidence');
+    assert.deepEqual(order({
+        quality: 'FHD', host: 'auto', fallbackMode: 'strict', hostPriority: [], hostStats: {mediafire:{ok:0,fail:5}}, captchaHosts: ['workupload']
+    }), ['mediafire', 'workupload'], 'captcha hosts stay last, after unreliable ones');
 }
 
 async function testEpisodeTabRecovery() {
@@ -89,7 +140,7 @@ async function testEpisodeTabRecovery() {
                 return {consumedEpisodeTab:false};
             }
         };
-        vm.runInNewContext(['host-config.js','background.js'].map(file => fs.readFileSync(path.join(root,file),'utf8')).join('\n') + `
+        vm.runInNewContext(['site-config.js','host-config.js','background.js'].map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n') + `
             saveJob=save; waitForTabComplete=wait; extractEpisode=extract; attemptDownloadChoice=attempt;
             globalThis.process=processEpisode;globalThis.stop=()=>{stopRequested=true;};`, sandbox);
         const job={results:[],options:{quality:'FHD',host:'auto',fallbackMode:'fallback',hostPriority:['workupload']}};
@@ -137,7 +188,7 @@ async function testModernGateNavigation() {
             return 'https://witanime.site/watch/download-gate/fresh-token';
         }
     };
-    vm.runInNewContext(['host-config.js','background.js'].map(file => fs.readFileSync(path.join(root,file),'utf8')).join('\n') + `
+    vm.runInNewContext(['site-config.js','host-config.js','background.js'].map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n') + `
         waitForTabComplete=wait;extractEpisode=extract;prepareModernDownload=prepare;
         globalThis.api={openModernDownload,waitForDownloadStart};`,sandbox);
     await sandbox.api.openModernDownload(202,{host:'mediafire',quality:'FHD',token:'old-token'});
@@ -171,7 +222,7 @@ async function testDownloadLifecycle() {
         save:async () => {},archive:async () => {},
         confirm:async record => {confirmed.push(record.episode);},serialize:action => action()
     };
-    vm.runInNewContext(['host-config.js','queue-tools.js','background.js'].map(file => fs.readFileSync(path.join(root,file),'utf8')).join('\n') + `
+    vm.runInNewContext(['site-config.js','host-config.js','queue-tools.js','background.js'].map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n') + `
         saveJob=save;archiveJob=archive;
         globalThis.confirmBrowserEpisodeDownload=confirm;globalThis.serializeTracker=serialize;
         globalThis.api={applyDownloadState,attemptDownloadChoice,startDownloadJob,waitForDownloadStart,runJob,
@@ -226,19 +277,19 @@ async function testDownloadLifecycle() {
 }
 
 function testExtensionReferences() {
-    const html = fs.readFileSync(path.join(root, 'popup.html'), 'utf8');
-    const popup = ['popup.js','tracker-popup.js','anime-detail.js','library-ui.js','download-library.js'].map(file => fs.readFileSync(path.join(root,file),'utf8')).join('\n');
+    const html = fs.readFileSync(srcFile('popup.html'), 'utf8');
+    const popup = ['popup.js','tracker-popup.js','anime-detail.js','library-ui.js','download-library.js'].map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n');
     const ids = new Set([...html.matchAll(/id="([^"]+)"/g)].map(match => match[1]));
     for (const match of popup.matchAll(/id="([^"]+)"/g)) ids.add(match[1]);
     const usedIds = [...popup.matchAll(/\$\('([^']+)'\)/g)].map(match => match[1]);
     const missingIds = [...new Set(usedIds.filter(id => !ids.has(id)))];
     assert.deepEqual(missingIds, [], `popup.js references missing elements: ${missingIds.join(', ')}`);
 
-    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
+    const manifest = JSON.parse(fs.readFileSync(srcFile('manifest.json'), 'utf8'));
     for (const contentScript of manifest.content_scripts || []) {
         for (const filename of contentScript.js || []) {
             assert.equal(
-                fs.existsSync(path.join(root, filename)),
+                fs.existsSync(srcFile(filename)),
                 true,
                 `manifest references missing script ${filename}`
             );
@@ -291,7 +342,7 @@ async function testModernExtraction() {
     let postPreparationSlots = 0;
     sandbox.window.autoDownloaderSiteSlot = async () => {postPreparationSlots++;};
     vm.runInNewContext(
-        fs.readFileSync(path.join(root, 'anime-content.js'), 'utf8'),
+        fs.readFileSync(srcFile('anime-content.js'), 'utf8'),
         sandbox,
         { filename: 'anime-content.js' }
     );
@@ -312,7 +363,7 @@ async function testModernExtraction() {
     await sandbox.window.autoDownloaderExtractEpisode();
     assert.equal(requests[2].url, '/watch/movie/example-movie/sources');
 
-    const player={sourcesLoaded:false,sourcesError:false,downloads:{FHD:[{token:'b'.repeat(64),label:'Workupload'}]}};
+    const player={sourcesLoaded:false,sourcesError:false,downloads:{FHD:[{token:'b'.repeat(64),label:'Workupload'},{token:'c'.repeat(64),label:'google'}]}};
     const query=sandbox.document.querySelector;
     sandbox.document.querySelector=selector => selector.startsWith('[x-data') ? {} : query(selector);
     sandbox.window.Alpine={$data:() => player};
@@ -321,6 +372,7 @@ async function testModernExtraction() {
     const native=await sandbox.window.autoDownloaderExtractEpisode();
     assert.equal(native.downloads[0].token,'b'.repeat(64),'extraction must wait for the native player tokens');
     assert.equal(native.downloads[0].host,'workupload');
+    assert.equal(native.downloads[1].host,'drive','WitAnime labels Google Drive sources as "google"');
     assert.equal(requests.length,before,'native player extraction must not issue a competing manifest request');
     player.sourcesError=true;player.sourcesStale=true;
     await assert.rejects(sandbox.window.autoDownloaderExtractEpisode(),/session expired/);
@@ -328,6 +380,62 @@ async function testModernExtraction() {
     player.sourcesError=false;player.sourcesLoaded=false;
     sandbox.setTimeout=callback => {callback();};
     await assert.rejects(sandbox.window.autoDownloaderExtractEpisode(),/timed out/);
+}
+
+async function testParallelQueue() {
+    const makeSandbox = tabs => {
+        const sandbox = {
+            console, URL, clearTimeout, setInterval, clearInterval, importScripts() {},
+            // Long waits (the 3 s stagger) are shortened so the test stays fast.
+            setTimeout: (fn, ms) => setTimeout(fn, ms >= 1000 ? 1 : ms),
+            crypto: require('node:crypto').webcrypto,
+            chrome: {
+                runtime: { onMessage: eventStub(), onStartup: eventStub(), sendMessage: async () => {}, getPlatformInfo() {} },
+                tabs: { onCreated: eventStub(), onUpdated: eventStub(), get: async id => tabs[id] || null },
+                downloads: { onCreated: eventStub(), onChanged: eventStub() },
+                storage: { local: { get: async () => ({}), set: async () => {}, remove: async () => {} } },
+                action: { setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {} },
+                notifications: { create: async () => {} }, alarms: { create() {}, onAlarm: eventStub() }
+            }
+        };
+        vm.runInNewContext(['site-config.js','host-config.js','queue-tools.js','background.js'].map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n')
+            + `\nglobalThis.api={runJob,findPendingForDownload,waitForDownloadStart,setJob:job => {activeJob=job;},setProcess:fn => {processEpisode=fn;}};`, sandbox);
+        return sandbox;
+    };
+    for (const [concurrency, failOn, expectMax] of [[2, null, 2], [1, null, 1], [2, 2, 2]]) {
+        const sandbox = makeSandbox({});
+        let active = 0, maxActive = 0;
+        const job = { id: 'j', status: 'queued', options: { concurrency }, episodes: [1,2,3,4,5].map(number => ({ number, url: `https://witanime.site/watch/x/${number}` })),
+            nextIndex: 0, results: [], queueFinished: false, createdAt: 'now' };
+        sandbox.api.setJob(job);
+        sandbox.api.setProcess(async (j, episode) => {
+            active++; maxActive = Math.max(maxActive, active);
+            await new Promise(resolve => setTimeout(resolve, 5 + episode.number * 2));
+            j.results.push({ episode: episode.number, status: episode.number === failOn ? 'failed' : 'completed', reason: 'test' });
+            active--;
+        });
+        await sandbox.api.runJob();
+        assert.equal(maxActive, expectMax, `concurrency ${concurrency}: at most ${expectMax} episodes at once`);
+        if (failOn) {
+            assert.equal(job.status, 'failed', 'a failure pauses the queue');
+            assert.ok(job.results.length < 5, 'no new episodes start after a failure');
+            assert.ok(job.nextIndex < 5, 'undispatched episodes stay pending for retry');
+        } else {
+            assert.equal(job.results.length, 5, `concurrency ${concurrency}: every episode processed`);
+            assert.equal(job.status, 'completed');
+        }
+        assert.deepEqual([...(job.currentEpisodes || [])], [], 'no episode left marked as running');
+    }
+    // Two episodes waiting on the same host: the referrer picks the right one.
+    const tabs = { 11: { url: 'https://www.mediafire.com/file/aaa/ep1.mp4/file' }, 12: { url: 'https://www.mediafire.com/file/bbb/ep2.mp4/file' } };
+    const sandbox = makeSandbox(tabs);
+    const first = sandbox.api.waitForDownloadStart(11, 60000, { host: 'mediafire', episode: 1 });
+    const second = sandbox.api.waitForDownloadStart(12, 60000, { host: 'mediafire', episode: 2 });
+    first.catch(() => {}); second.catch(() => {});
+    const match = await sandbox.api.findPendingForDownload({ referrer: 'https://www.mediafire.com/file/bbb/ep2.mp4/file', url: 'https://download1.mediafire.com/x/ep2.mp4' });
+    assert.equal(match?.episode, 2, 'the download goes to the episode whose page started it');
+    const fallback = await sandbox.api.findPendingForDownload({ referrer: '', url: 'https://download1.mediafire.com/x/unknown.mp4' });
+    assert.equal(fallback?.episode, 1, 'with nothing else to go on, the longest-waiting episode');
 }
 
 async function testRateLimits() {
@@ -347,7 +455,7 @@ async function testRateLimits() {
             return { status: calls === 1 ? 429 : 200, headers: { get: () => '30' } };
         }
     };
-    vm.runInNewContext(fs.readFileSync(path.join(root, 'site-request.js'), 'utf8'), sandbox);
+    vm.runInNewContext(fs.readFileSync(srcFile('site-request.js'), 'utf8'), sandbox);
     const result = await sandbox.window.autoDownloaderSiteRequest('/sources');
     assert.equal(result.status, 200);
     assert.equal(calls, 2);
@@ -370,7 +478,8 @@ async function testTracker() {
         URL, Date, AbortSignal,
         crypto: require('node:crypto').webcrypto,
         getJob: async () => null,
-        startDownloadJob:async request => {automaticQueues.push(request);return {};},
+        quickDownload:async request => {automaticQueues.push(request);return {ok:true};},
+        savedDownloadOptions:async () => ({quality:'FHD',host:'auto'}),
         normalizeHostLabel:label => label,HOST_PRIORITY:[],
         chrome: {
             storage: { local: { get: async () => ({...extraStorage,animeOrbitWatchlist:saved,animeOrbitWitAnimeSchedule:cachedSchedule}), set: async data => {
@@ -384,7 +493,16 @@ async function testTracker() {
         },
         fetch: async () => ({ok:true, text:async () => '<a href="/watch/example/1">1</a><a href="/watch/example/2">2</a><a href="/watch/other/99">99</a>'})
     };
-    vm.runInNewContext(['tracker-progress.js','orbit-library.js','witanime-schedule.js','tracker-background.js'].map(file => fs.readFileSync(path.join(root,file),'utf8')).join('\n') + '\nglobalThis.api={episodeLinks,validateAnimeUrl,trackerTick,resolveBroadcast,queueReleaseNotice,flushReleaseNotices};', sandbox);
+    vm.runInNewContext(['site-config.js','tracker-schedule.js','tracker-progress.js','orbit-library.js','witanime-schedule.js','tracker-background.js'].map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n') + '\nglobalThis.api={episodeLinks,validateAnimeUrl,trackerTick,resolveBroadcast,queueReleaseNotice,flushReleaseNotices,nextCheckDelay};', sandbox);
+    const delay=sandbox.api.nextCheckDelay, minutes=ms => ms/60000;
+    const mon=new Date(2026,10,23,12,0).getTime(); // a Monday, 12:00
+    assert.equal(minutes(delay({},mon)),60,'unknown release day: hourly');
+    assert.equal(minutes(delay({siteReleaseDay:1},mon)),15,'release day: every 15 minutes');
+    assert.equal(minutes(delay({siteReleaseDay:1,releaseHours:[11,13,12.5]},mon)),10,'near the usual release hour: every 10 minutes');
+    assert.equal(minutes(delay({siteReleaseDay:1,releaseHours:[20,21]},mon)),15,'far from the usual hour: 15 minutes');
+    assert.equal(minutes(delay({siteReleaseDay:0},mon)),15,'the day after release (late uploads): 15 minutes');
+    assert.equal(minutes(delay({siteReleaseDay:4},mon)),360,'other days: every 6 hours');
+    assert.equal(minutes(delay({siteReleaseDay:2},new Date(2026,10,23,22,0).getTime())),120,'never sleeps past the start of release day');
     assert.throws(() => sandbox.api.validateAnimeUrl('https://evil.example/anime/test'));
     const links = sandbox.api.episodeLinks('<a href="/watch/example/2">2</a><a href="https://evil.example/watch/example/3">3</a>', 'https://witanime.site/anime/example');
     assert.equal(links.length,1);
@@ -464,7 +582,7 @@ async function testTracker() {
     await message({type:'TRACKER_UPDATE',id:'test',action:'rewatch'});
     assert.deepEqual([...saved[0].rewatches[0].watchedEpisodes],[1,4]);
     assert.equal(saved[0].watched,0);
-    const trusted={id:'test-extension',url:'chrome-extension://test-extension/popup.html?dashboard=1'};
+    const trusted={id:'test-extension',url:'chrome-extension://test-extension/src/popup/popup.html?dashboard=1'};
     saved[0].season='Fall';saved[0].year=2026;
     response=await message({type:'TRACKER_LIBRARY',action:'export'},trusted);
     assert.equal(response.ok,true);
@@ -511,13 +629,53 @@ async function testTracker() {
 
 function testLibraryValidation() {
     const sandbox={URL,Date,crypto:require('node:crypto').webcrypto};
-    vm.runInNewContext(['tracker-progress.js','orbit-library.js'].map(file => fs.readFileSync(path.join(root,file),'utf8')).join('\n')+'\nglobalThis.api={validateOrbitBackup,validateOrbitSettings,orbitQuietNow};',sandbox);
+    vm.runInNewContext(['site-config.js','tracker-progress.js','orbit-library.js'].map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n')+'\nglobalThis.api={validateOrbitBackup,validateOrbitSettings,orbitQuietNow,validateOrbitPreferences,weeklySummaryDue,weeklySummaryText,inDownloadWindow,nextWindowStart,validateAnimeDownloadPrefs};',sandbox);
+    // L2 import
+    const lib=vm.runInNewContext('({parseMalExport,parseAniListResponse,rankImportMatches,titleMatchScore})',sandbox);
+    const mal=lib.parseMalExport(`<?xml version="1.0"?><myanimelist><anime><series_title><![CDATA[Ao no Hako 2nd Season]]></series_title><my_watched_episodes>3</my_watched_episodes><my_score>9</my_score><my_status>Watching</my_status></anime><anime><series_title>Tom &amp; Jerry</series_title><my_watched_episodes>0</my_watched_episodes><my_score>0</my_score><my_status>Plan to Watch</my_status></anime></myanimelist>`);
+    assert.equal(mal.length,2);
+    assert.deepEqual({...mal[0],alternatives:undefined},{title:'Ao no Hako 2nd Season',status:'Watching',progress:3,score:9,alternatives:undefined},'MAL export is read');
+    assert.equal(mal[1].title,'Tom & Jerry','XML entities are decoded');
+    assert.equal(mal[1].status,'Planning','"Plan to Watch" becomes Planning');
+    assert.throws(() => lib.parseMalExport('<html></html>'),/No anime found/);
+    const ani=lib.parseAniListResponse({data:{MediaListCollection:{lists:[{entries:[{status:'PAUSED',progress:12,score:7.6,media:{title:{romaji:'Kusuriya no Hitorigoto',english:'The Apothecary Diaries'}}}]}]}}});
+    assert.equal(ani[0].status,'On hold'); assert.equal(ani[0].score,8); assert.deepEqual([...ani[0].alternatives],['The Apothecary Diaries','Kusuriya no Hitorigoto']);
+    assert.throws(() => lib.parseAniListResponse({errors:[{message:'User not found'}]}),/User not found/);
+    assert.equal(lib.titleMatchScore('Ao no Hako 2nd Season','Ao no Hako Season 2'),1,'"2nd Season" and "Season 2" are the same title');
+    const ranked=lib.rankImportMatches({title:'One Piece',alternatives:[],progress:50},[{title:'One Piece Film Red',type:'Movie'},{title:'One Piece: Stampede',type:'Anime'},{title:'One Piece',type:'Anime'}]);
+    assert.equal(ranked[0].title,'One Piece','the exact title ranks first');
+    assert.ok(ranked.every(r => r.type!=='Movie'),'movies are not matched to series with many watched episodes');
+    const ownPrefs=sandbox.api.validateAnimeDownloadPrefs({quality:'HD',version:'dub',lang:'ar',host:'mediafire',extra:'x'});
+    assert.deepEqual({...ownPrefs},{quality:'HD',version:'dub',lang:'ar',host:'mediafire'},'per-anime settings keep only known fields');
+    assert.deepEqual({...sandbox.api.validateAnimeDownloadPrefs({quality:'8K',host:'<script>'})},{},'invalid values mean "use my defaults"');
+    const win=sandbox.api.validateOrbitSettings({windowEnabled:true,windowStart:23,windowEnd:6});
+    assert.equal(sandbox.api.inDownloadWindow(win,new Date(2026,10,22,23,30)),true,'inside an overnight window');
+    assert.equal(sandbox.api.inDownloadWindow(win,new Date(2026,10,22,5,59)),true);
+    assert.equal(sandbox.api.inDownloadWindow(win,new Date(2026,10,22,12,0)),false,'outside the window');
+    assert.equal(sandbox.api.inDownloadWindow(sandbox.api.validateOrbitSettings({}),new Date(2026,10,22,12,0)),true,'no window: always allowed');
+    assert.equal(sandbox.api.nextWindowStart(win,new Date(2026,10,22,12,0)).getHours(),23);
+    assert.throws(() => sandbox.api.validateOrbitSettings({windowStart:24}),/Download window/);
+    const {weeklySummaryDue:due,weeklySummaryText:summary}=sandbox.api;
+    const sunday=new Date(2026,10,22,10,30), saturday=new Date(2026,10,21,12);
+    assert.equal(due(0,sunday),true,'first summary is sent on Sunday from 10:00');
+    assert.equal(due(0,new Date(2026,10,22,9,59)),false,'not before 10:00');
+    assert.equal(due(0,saturday),false,'only on Sundays');
+    assert.equal(due(sunday.getTime()-3600000,sunday),false,'at most once per week');
+    assert.equal(due(sunday.getTime()-7*86400000,sunday),true);
+    const week=[{knownEpisodes:[1,2,3],watchedEpisodes:[1],watchHistory:[{episode:1,watched:true,at:sunday.getTime()-86400000}]}];
+    assert.equal(summary(week,[{at:sunday.getTime()-3600000,episodes:[3]}],sunday.getTime()),
+        '1 new episode this week · you watched 1 · behind on 1 anime');
+    assert.equal(sandbox.api.validateOrbitSettings({}).autoWatch,true,'automatic watched tracking is on by default');
+    assert.equal(sandbox.api.validateOrbitSettings({autoWatch:false}).autoWatch,false);
+    assert.equal(sandbox.api.validateOrbitPreferences({organizeFiles:false}).organizeFiles,false);
+    assert.equal(sandbox.api.validateOrbitPreferences({organizeFiles:'yes'}).organizeFiles,undefined,'only real booleans are kept');
     const {validateOrbitBackup:validate,orbitQuietNow:quiet}=sandbox.api;
     const backup={format:'anime-orbit',schema:1,list:[{url:'https://witanime.site/anime/example',title:'Example',season:'Fall',year:2026,knownEpisodes:[1,2,3],watchedEpisodes:[1,3],notes:'Keep me',watchHistory:[{episode:1,watched:true,at:1234}]}]};
     const restored=validate(backup);
     assert.deepEqual([...restored.list[0].watchedEpisodes],[1,3]);
     assert.equal(restored.list[0].notes,'Keep me');
     assert.equal(restored.list[0].watchHistory[0].at,1234);
+    assert.deepEqual({...validate({...backup,list:[{...backup.list[0],downloadPrefs:{quality:'SD'}}]}).list[0].downloadPrefs},{quality:'SD'},'backups keep per-anime download settings');
     assert.throws(() => validate({...backup,list:[{...backup.list[0],url:'https://evil.example/anime/test'}]}),/invalid anime URL/);
     assert.throws(() => validate({...backup,list:[backup.list[0],backup.list[0]]}),/duplicate/);
     assert.throws(() => validate({...backup,list:[{...backup.list[0],knownEpisodes:[-2]}]}),/Invalid episode/);
@@ -529,7 +687,7 @@ function testLibraryValidation() {
     assert.throws(() => sandbox.api.validateOrbitSettings({quietStart:25}),/Quiet hours/);
 }
 function testQueueEditing() {
-    const sandbox={};vm.runInNewContext(fs.readFileSync(path.join(root,'queue-tools.js'),'utf8')+'\nglobalThis.edit=editPendingEpisodes;',sandbox);
+    const sandbox={};vm.runInNewContext(fs.readFileSync(srcFile('queue-tools.js'),'utf8')+'\nglobalThis.edit=editPendingEpisodes;',sandbox);
     const job={status:'paused',nextIndex:1,episodes:[{number:1},{number:2},{number:3}]};
     assert.deepEqual([...sandbox.edit(job,[3,2])].map(e => e.number),[1,3,2]);
     assert.deepEqual([...sandbox.edit(job,[3])].map(e => e.number),[1,3]);
@@ -538,8 +696,8 @@ function testQueueEditing() {
     assert.throws(() => sandbox.edit(job,[2,2]),/Invalid/);
 }
 async function testSyncEncoding() {
-    const source=fs.readFileSync(path.join(root,'library-ui.js'),'utf8');
-    const helpers=source.slice(source.indexOf('function encodeSyncBackup('),source.indexOf("document.addEventListener('keydown'"));
+    const source=fs.readFileSync(srcFile('settings.js'),'utf8');
+    const helpers=source.slice(source.indexOf('function encodeSyncBackup('),source.indexOf('const library ='));
     const sandbox={TextEncoder,TextDecoder,btoa,atob,crypto:require('node:crypto').webcrypto};
     vm.runInNewContext(helpers+'\nglobalThis.api={encodeSyncBackup,decodeSyncBackup,syncDigest};',sandbox);
     const unicode={title:'أنمي Français 日本語',notes:'私のノート'},encoded=sandbox.api.encodeSyncBackup(unicode);
@@ -550,7 +708,7 @@ async function testSyncEncoding() {
 
 function testCalendarSchedule() {
     const sandbox={Intl,Date};
-    vm.runInNewContext(fs.readFileSync(path.join(root,'tracker-schedule.js'),'utf8')+'\nglobalThis.day=releaseWeekday;',sandbox);
+    vm.runInNewContext(fs.readFileSync(srcFile('tracker-schedule.js'),'utf8')+'\nglobalThis.day=releaseWeekday;',sandbox);
     assert.equal(sandbox.day({checkedAt:Date.now(),createdAt:Date.now()}),null,'follow/check dates must never imply a release weekday');
     assert.equal(sandbox.day({releaseDay:5}),5);
     assert.equal(sandbox.day({siteReleaseDay:1,broadcast:{day:4,time:'00:30',timezone:'Asia/Tokyo'}},new Date('2026-10-08T12:00:00Z'),'Africa/Casablanca'),1,'WitAnime weekday must not be converted or shifted');
@@ -560,7 +718,7 @@ function testCalendarSchedule() {
 }
 function testProgressMigration() {
     const sandbox={};
-    vm.runInNewContext(fs.readFileSync(path.join(root,'tracker-progress.js'),'utf8')+'\nglobalThis.api={migrateEpisodeProgress,animeProgress};',sandbox);
+    vm.runInNewContext(fs.readFileSync(srcFile('tracker-progress.js'),'utf8')+'\nglobalThis.api={migrateEpisodeProgress,animeProgress};',sandbox);
     const item={knownEpisodes:[1,2,3,4],latest:4,watched:2};
     sandbox.api.migrateEpisodeProgress(item);
     assert.deepEqual([...item.watchedEpisodes],[1,2],'legacy partial progress must migrate safely');
@@ -574,7 +732,7 @@ function testProgressMigration() {
 
 function testWitAnimeHtml() {
     const sandbox={URL,Date};
-    vm.runInNewContext(fs.readFileSync(path.join(root,'witanime-schedule.js'),'utf8')+'\nglobalThis.api={parseWitAnimeSchedule,WITANIME_SCHEDULE_SNAPSHOT};',sandbox);
+    vm.runInNewContext(['site-config.js','witanime-schedule.js'].map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n')+'\nglobalThis.api={parseWitAnimeSchedule,WITANIME_SCHEDULE_SNAPSHOT};',sandbox);
     const {parseWitAnimeSchedule:parse,WITANIME_SCHEDULE_SNAPSHOT:snapshot}=sandbox.api;
     const fixture=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(day => `<section aria-labelledby="schedule-day-${day}"><a href="/anime/${day.toLowerCase()}">Anime</a></section>`).join('');
     assert.equal(parse(fixture)['https://witanime.site/anime/sun'],0);
@@ -595,6 +753,7 @@ function testWitAnimeHtml() {
     await testDownloadLifecycle();
     await testModernExtraction();
     await testRateLimits();
+    await testParallelQueue();
     await testTracker();
     testCalendarSchedule();
     testProgressMigration();

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anime Orbit Stats</title>
+  <link rel="icon" href="../../assets/icons/icon48.png">
+  <link rel="stylesheet" href="pages.css">
+  <style>
+    .filters { display:flex; gap:10px; align-items:center; margin:-8px 0 18px; flex-wrap:wrap; }
+    .filters select { width:auto; min-width:180px; }
+    .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin-bottom:16px; }
+    .tile { padding:16px 18px; border:1px solid var(--border); border-radius:14px; background:linear-gradient(125deg,#19233a,#121a2b); }
+    :root[data-theme="light"] .tile { background:var(--card); }
+    .tile span { display:block; color:var(--muted); font-size:12px; }
+    .tile strong { display:block; margin:4px 0 2px; font-size:30px; letter-spacing:-1px; font-variant-numeric:tabular-nums; }
+    .tile small { color:var(--muted); font-size:11px; }
+    .chart { position:relative; }
+    .chart svg { display:block; width:100%; height:auto; overflow:visible; }
+    .chart .bar { fill:var(--series); }
+    .chart .bar:hover, .chart .bar:focus { fill:var(--series-hover); outline:none; }
+    .chart .axis { stroke:var(--border); stroke-width:1; }
+    .chart text { fill:var(--muted); font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    .chart .value { fill:var(--text); font-weight:700; }
+    :root { --series:#8b5cf6; --series-hover:#a78bfa; }
+    :root[data-theme="light"] { --series:#7044ef; --series-hover:#5b34d6; }
+    .tooltip { position:absolute; z-index:5; padding:6px 9px; border:1px solid var(--border); border-radius:8px; background:var(--bg);
+      color:var(--text); font-size:12px; pointer-events:none; white-space:nowrap; box-shadow:0 6px 18px rgba(0,0,0,.35); transform:translate(-50%,-110%); }
+    .hbar { display:grid; grid-template-columns:110px 1fr 36px; gap:10px; align-items:center; margin:7px 0; font-size:13px; }
+    .hbar .track { height:10px; border-radius:0 4px 4px 0; background:var(--raised); overflow:hidden; }
+    .hbar .fill { height:100%; border-radius:0 4px 4px 0; background:var(--series); }
+    .hbar b { text-align:right; font-variant-numeric:tabular-nums; }
+    details.table-view { margin-top:10px; font-size:12px; }
+    details.table-view summary { cursor:pointer; color:var(--muted); }
+    .rank { list-style:none; margin:0; padding:0; }
+    .rank li { display:flex; justify-content:space-between; gap:10px; padding:7px 0; border-bottom:1px solid var(--border); font-size:13px; }
+    .rank li span:last-child { color:var(--muted); white-space:nowrap; }
+    .empty { color:var(--muted); font-size:13px; }
+  </style>
+</head>
+<body class="page">
+  <main class="shell">
+    <header class="page-head">
+      <img src="../../assets/icons/orbit-mark.svg" alt="" width="52" height="52">
+      <div class="grow">
+        <h1>Your anime stats</h1>
+        <p>Built from your Anime Orbit library: what you watched, when, and how you rated it.</p>
+      </div>
+    </header>
+    <div class="filters">
+      <label for="scope" class="muted small">Show</label>
+      <select id="scope"><option value="all">All anime</option></select>
+    </div>
+    <div class="tiles" id="tiles"></div>
+    <div class="grid-2">
+      <section class="card"><h2>Episodes watched per week</h2><p class="muted small">Last 12 weeks</p><div class="chart" id="weeklyChart"></div></section>
+      <section class="card"><h2>When you watch</h2><p class="muted small">Episodes watched by day of the week, last 12 weeks</p><div class="chart" id="weekdayChart"></div></section>
+      <section class="card"><h2>Your list</h2><p class="muted small">Anime by watch status</p><div id="statusBars"></div></section>
+      <section class="card"><h2>Highest rated</h2><ol class="rank" id="topRated"></ol><h3>Top tags</h3><ol class="rank" id="topTags"></ol></section>
+    </div>
+  </main>
+  <script src="../shared/site-config.js"></script>
+  <script src="../shared/tracker-schedule.js"></script>
+  <script src="../shared/tracker-progress.js"></script>
+  <script src="../shared/orbit-library.js"></script>
+  <script src="stats.js"></script>
+</body>
+</html>

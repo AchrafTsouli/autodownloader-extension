@@ -30,6 +30,7 @@ const HOST_PRIORITY = Object.entries(HOST_ADAPTERS)
 // keys; anything unrecognized passes through as its own lowercase string.
 const HOST_LABEL_ALIASES = {
     'google drive': 'drive',
+    'google': 'drive',
     'mega.nz': 'mega',
     'rf': 'kuhaku',
     'rf.gd': 'kuhaku',

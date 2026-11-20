@@ -90,6 +90,18 @@ h2 { margin:0; font-size:18px; letter-spacing:-.3px; }
 .anime-meta { font-size:10px; margin:6px 0; line-height:1.4; }
 .new-badge { color:#100e24; font-weight:700; padding:3px 5px; }
 .anime-open { width:auto; padding:7px 10px; font-size:10px; margin-top:3px; }
+.anime-next-actions { display:flex; flex-wrap:wrap; gap:5px; }
+/* M9 search results from WitAnime */
+.site-results { margin:4px 0 14px; }
+.site-results h2 { font-size:14px; margin:0 0 8px; }
+.site-result { display:flex; align-items:center; gap:10px; padding:6px; margin-bottom:6px; border:1px solid var(--border); border-radius:10px; background:linear-gradient(125deg,#1a2334,#121a28); }
+.site-result img, .site-result .site-poster { width:38px; height:54px; object-fit:cover; border-radius:6px; background:#30284c; flex-shrink:0; }
+.site-result div { flex:1; min-width:0; }
+.site-result strong { display:block; font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.site-result small { color:var(--muted); font-size:10px; }
+.site-result button { width:auto; padding:6px 9px; font-size:10px; }
+.site-result .following { color:var(--success); font-size:10px; font-weight:700; padding:0 4px; }
+:root[data-theme="light"] .site-result { background:var(--card); }
 .anime-menu { position:absolute; right:8px; top:8px; }
 .anime-menu summary { list-style:none; cursor:pointer; padding:0 5px; font-size:19px; color:#c3bfee; }
 .anime-menu[open] { z-index:4; background:#202b42; border:1px solid var(--border); border-radius:7px; padding:4px; }

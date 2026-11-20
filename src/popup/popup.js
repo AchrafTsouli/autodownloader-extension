@@ -8,7 +8,7 @@ const $ = id => document.getElementById(id);
 
 async function inspectCurrentPage(tabId) {
     await chrome.scripting.executeScript({
-        target: { tabId }, world: 'MAIN', files: ['site-request.js']
+        target: { tabId }, world: 'MAIN', files: ['src/injected/site-request.js']
     });
     const [{ result } = {}] = await chrome.scripting.executeScript({
         target: { tabId },
@@ -16,6 +16,7 @@ async function inspectCurrentPage(tabId) {
         func: async () => {
             const aliases = {
                 'google drive': 'drive',
+                'google': 'drive',
                 'mega.nz': 'mega',
                 'rf': 'kuhaku',
                 'rf.gd': 'kuhaku',
@@ -28,7 +29,7 @@ async function inspectCurrentPage(tabId) {
 
             function modernEpisodes() {
                 const movie = location.pathname.match(/^\/(?:watch\/)?movie\/([^/]+)\/?$/i);
-                if (movie && /(^|\.)witanime\.site$/i.test(location.hostname)) {
+                if (movie) {
                     const links = [...document.querySelectorAll('a[href]')];
                     const watch = links.find(link => {
                         try {
@@ -45,7 +46,7 @@ async function inspectCurrentPage(tabId) {
                 for (const link of document.querySelectorAll('a[href]')) {
                     try {
                         const url = new URL(link.href, location.href);
-                        if (!/(^|\.)witanime\.site$/i.test(url.hostname)) continue;
+                        if (url.origin !== location.origin) continue;
                         const match = url.pathname.match(/^\/watch\/([^/]+)\/(\d+)\/?$/i);
                         if (!match) continue;
                         const slug = match[1];
@@ -76,6 +77,10 @@ async function inspectCurrentPage(tabId) {
                 }).filter(Boolean).sort((a, b) => a.number - b.number);
             }
 
+            const pageInfo = {
+                title: (document.querySelector('h1 a[href*="/anime/"]') || document.querySelector('h1'))?.textContent.trim() || '',
+                currentEpisode: Number.parseInt(location.pathname.match(/^\/watch\/[^/]+\/(\d+)\/?$/)?.[1], 10)
+            };
             const modern = modernEpisodes();
             const episodes = modern.length ? modern : legacyEpisodes();
 
@@ -115,6 +120,7 @@ async function inspectCurrentPage(tabId) {
                         });
                     }
                     return {
+                        ...pageInfo,
                         episodes,
                         hosts: [...hosts],
                         qualities: [...qualities],
@@ -139,6 +145,7 @@ async function inspectCurrentPage(tabId) {
                     });
                 });
                 return {
+                    ...pageInfo,
                     episodes,
                     hosts: [...hosts],
                     qualities: [...qualities],
@@ -148,6 +155,7 @@ async function inspectCurrentPage(tabId) {
                 };
             } catch (error) {
                 return {
+                    ...pageInfo,
                     episodes,
                     hosts: [],
                     qualities: [],
@@ -194,13 +202,25 @@ function populateOptions(data) {
     const languageNames = { jp: 'Japanese', ar: 'Arabic', en: 'English', kr: 'Korean', es: 'Spanish', cn: 'Chinese' };
     (data.languages || []).forEach(item => language.add(new Option(languageNames[item] || item, item)));
 
-    $('hostOrder').value = savedPrefs.hostOrder || supportedHosts.join(', ');
+    // Show every automatic host, not just this page's, so the saved order
+    // stays complete across anime.
+    $('hostOrder').value = savedPrefs.hostOrder || automaticHosts.join(', ');
+    renderHostOrder([]);
+    $('organizeFiles').checked = savedPrefs.organizeFiles !== false;
     for (const id of ['quality', 'host', 'version', 'language', 'downloadManager', 'fallbackMode']) {
         const value = savedPrefs[id];
         if (value && [...$(id).options].some(option => option.value === value)) $(id).value = value;
     }
     if (host.value === 'auto' && !automaticHosts.length && manualHosts.length) {
         host.value = manualHosts[0];
+    }
+    applyAnimeDownloadPrefs(data).catch(() => {});
+    updateAdvancedSummary();
+    // Opened on an episode page: preselect just that episode.
+    if (Number.isInteger(data.currentEpisode) && data.episodes.some(item => item.number === data.currentEpisode)) {
+        $('episodeMode').value = 'single';
+        $('fromEp').value = data.currentEpisode;
+        $('episodeMode').dispatchEvent(new Event('change'));
     }
 
     const numbers = data.episodes.map(item => item.number);
@@ -226,6 +246,50 @@ function populateOptions(data) {
             + (data.warning ? ` Host check warning: ${data.warning}` : '');
         $('startBtn').disabled = false;
     }
+}
+
+// Sortable host list backed by the hidden #hostOrder input, which presets
+// and saved preferences keep using as "mediafire, workupload, …".
+let hostOrderChoices = [];
+function renderHostOrder(available = hostOrderChoices) {
+    hostOrderChoices = available.length ? available : HOST_PRIORITY;
+    const saved = $('hostOrder').value.split(',').map(item => normalizeHostLabel(item))
+        .filter(item => hostOrderChoices.includes(item));
+    const order = [...new Set([...saved, ...hostOrderChoices])];
+    $('hostOrder').value = order.join(', ');
+    $('hostOrderList').innerHTML = order.map((item, index) => `<li><span>${index + 1}. ${escapeHtml(hostDisplayName(item))}</span>`
+        + `<button type="button" class="secondary" data-move="-1" data-host="${escapeHtml(item)}" ${index === 0 ? 'disabled' : ''} aria-label="Move ${escapeHtml(hostDisplayName(item))} up">↑</button>`
+        + `<button type="button" class="secondary" data-move="1" data-host="${escapeHtml(item)}" ${index === order.length - 1 ? 'disabled' : ''} aria-label="Move ${escapeHtml(hostDisplayName(item))} down">↓</button></li>`).join('');
+}
+$('hostOrderList').addEventListener('click', event => {
+    const button = event.target.closest('[data-move]');
+    if (!button) return;
+    const order = $('hostOrder').value.split(',').map(item => item.trim());
+    const from = order.indexOf(button.dataset.host), to = from + Number(button.dataset.move);
+    if (from < 0 || to < 0 || to >= order.length) return;
+    [order[from], order[to]] = [order[to], order[from]];
+    $('hostOrder').value = order.join(', ');
+    renderHostOrder();
+    $('hostOrderList').querySelector(`[data-host="${CSS.escape(button.dataset.host)}"][data-move="${button.dataset.move}"]`)?.focus();
+});
+
+function updateAdvancedSummary() {
+    const host = $('host').value === 'auto' ? 'auto host' : hostDisplayName($('host').value);
+    const manager = $('downloadManager').value === 'external' ? 'IDM' : 'browser';
+    $('advancedSummary').textContent = `· ${host}, ${manager}`;
+}
+['host', 'downloadManager'].forEach(id => $(id).addEventListener('change', updateAdvancedSummary));
+
+// M7: a followed anime's own download settings pre-fill the form.
+async function applyAnimeDownloadPrefs(data) {
+    const slug = data.episodes[0]?.url && new URL(data.episodes[0].url).pathname.split('/')[2];
+    if (!slug) return;
+    const list = (await chrome.storage.local.get('animeOrbitWatchlist')).animeOrbitWatchlist || [];
+    const own = validateAnimeDownloadPrefs(list.find(item => item.url === animeUrlFor(slug))?.downloadPrefs);
+    const set = (id, value) => { if (value && [...$(id).options].some(option => option.value === value)) $(id).value = value; };
+    set('quality', own.quality); set('version', own.version); set('language', own.lang); set('host', own.host);
+    if (Object.keys(own).length) $('hint').textContent += ' Using this anime’s own download settings.';
+    updateAdvancedSummary();
 }
 
 function selectedEpisodes() {
@@ -279,14 +343,15 @@ function renderJob(job) {
     $('completedCount').textContent = completed;
     $('failedCount').textContent = failed;
     $('activeCount').textContent = active;
+    const currentNumbers = job.currentEpisodes?.length ? job.currentEpisodes : (job.currentEpisode ? [job.currentEpisode] : []);
     const currentRecord = [...job.results].reverse().find(item =>
-        item.episode === job.currentEpisode
+        currentNumbers.includes(item.episode)
         && !['completed', 'failed', 'cancelled', 'skipped', 'external_handoff'].includes(item.status)
     );
     $('status').textContent = currentRecord?.hostMessage
         || job.abortReason
-        || (job.currentEpisode
-            ? `Processing episode ${job.currentEpisode}`
+        || (currentNumbers.length
+            ? `Processing episode${currentNumbers.length > 1 ? 's' : ''} ${currentNumbers.join(' and ')}`
             : `${job.results.filter(r => r.status==='completed').length} browser downloads completed, ${job.results.filter(r => r.status==='external_handoff').length} sent to IDM, ${failed} failed`);
     const pendingDownloads = job.results.some(item => item.status === 'downloading');
     $('stopBtn').disabled = !pendingDownloads && !['queued', 'running', 'pausing', 'paused', 'stopping'].includes(job.status);
@@ -294,20 +359,32 @@ function renderJob(job) {
     $('resumeBtn').disabled = job.status !== 'paused';
     $('skipBtn').disabled = !job.currentEpisode || !['running', 'pausing'].includes(job.status);
     $('retryBtn').disabled = failed === 0 || pendingDownloads || ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(job.status);
+    $('newBtn').disabled = pendingDownloads || ['queued', 'running', 'pausing', 'stopping'].includes(job.status);
+    // Only show the controls that do something right now.
+    for (const id of ['pauseBtn', 'skipBtn', 'stopBtn', 'resumeBtn', 'retryBtn', 'newBtn']) $(id).hidden = $(id).disabled;
 
     const resultsByEpisode = new Map(job.results.map(item => [item.episode, item]));
     $('episodeResults').innerHTML = job.episodes.map(episode => {
         const item = resultsByEpisode.get(episode.number);
-        const status = item?.status || (episode.number === job.currentEpisode ? 'active' : 'queued');
+        const status = item?.status || (currentNumbers.includes(episode.number) ? 'active' : 'queued');
         const detail = item
             ? [item.actualHost, item.actualQuality, item.reason || item.hostMessage].filter(Boolean).join(' · ')
             : '';
-        const labels = {external_handoff:'Sent to IDM (unverified)',preparing_download:'Preparing…',completed:'Completed',waiting_for_download:'Waiting…',downloading:'Downloading',queued:'Queued'};
+        const labels = {external_handoff:'Sent to IDM (unverified)',preparing_download:'Preparing…',completed:'Completed',waiting_for_download:'Waiting…',waiting_for_verification:'Needs you: solve the check',downloading:'Downloading',queued:'Queued'};
         const done = ['completed','external_handoff'].includes(status);
-        return `<div class="result-row"><div class="episode-glyph">▷</div><div class="download-detail"><strong>Episode ${escapeHtml(episode.number)}</strong><small>${escapeHtml(detail || 'Waiting in queue')}</small></div><div class="download-state ${done ? 'done' : status === 'failed' ? 'failed' : ''}">${status==='completed' ? '✓ ' : status==='external_handoff' ? '↗ ' : ''}${escapeHtml(labels[status] || status.replaceAll('_',' '))}</div></div>`;
+        const files = status === 'completed' && item?.downloadId ? fileButtons(`data-download-id="${Number(item.downloadId)}"`) : '';
+        return `<div class="result-row"><div class="episode-glyph">▷</div><div class="download-detail"><strong>Episode ${escapeHtml(episode.number)}</strong><small>${escapeHtml(detail || 'Waiting in queue')}</small>${files}</div><div class="download-state ${done ? 'done' : status === 'failed' ? 'failed' : ''}">${status==='completed' ? '✓ ' : status==='external_handoff' ? '↗ ' : ''}${escapeHtml(labels[status] || status.replaceAll('_',' '))}</div></div>`;
     }).join('');
     updateElapsed();
+    showAutoRetry(job).catch(() => {});
     if(typeof renderAdvancedDownloads==='function') renderAdvancedDownloads(job);
+}
+
+async function showAutoRetry(job) {
+    const { animeOrbitAutoRetry: plan } = await chrome.storage.local.get('animeOrbitAutoRetry');
+    if (!plan || plan.jobId !== job.id || currentJob?.id !== job.id) return;
+    const time = new Date(plan.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    $('status').textContent += ` · Failed episodes retry automatically at ${time}.`;
 }
 
 function updateElapsed() {
@@ -343,7 +420,9 @@ $('startBtn').addEventListener('click', async () => {
             language: $('language').value,
             downloadManager: $('downloadManager').value,
             fallbackMode: $('fallbackMode').value,
-            hostOrder: hostPriority.join(', ')
+            hostOrder: hostPriority.join(', '),
+            organizeFiles: $('organizeFiles').checked,
+            concurrency: savedPrefs.concurrency || 1
         };
         savedPrefs = preferences;
         await chrome.storage.local.set({ [PREFS_KEY]: preferences });
@@ -351,6 +430,7 @@ $('startBtn').addEventListener('click', async () => {
             type: 'START_JOB',
             sourceTabId: tab.id,
             episodes,
+            title: pageData?.title || '',
             options: {
                 quality: $('quality').value,
                 host: $('host').value,
@@ -358,7 +438,9 @@ $('startBtn').addEventListener('click', async () => {
                 lang: $('language').value || null,
                 downloadManager: $('downloadManager').value,
                 fallbackMode: $('fallbackMode').value,
-                hostPriority
+                hostPriority,
+                organizeFiles: $('organizeFiles').checked,
+                concurrency: savedPrefs.concurrency || 1
             }
         });
         if (!response?.ok) throw new Error(response?.error || 'Could not start job');
@@ -407,6 +489,38 @@ $('newBtn').addEventListener('click', async () => {
     if (!pageData) await loadPageData();
 });
 
+// ---- S9 Open file / Show in folder ---------------------------------------
+// Buttons carry data-file="open|show" plus data-download-id or
+// data-episode-url (looked up in the current job and job history).
+function fileButtons(attributes) {
+    return `<span class="file-actions"><button type="button" class="secondary file-btn" data-file="open" ${attributes} title="Play the downloaded file">▶ Play</button>`
+        + `<button type="button" class="secondary file-btn" data-file="show" ${attributes} title="Show the file in its folder">📁 Folder</button></span>`;
+}
+async function findDownloadId(episodeUrl) {
+    const stored = await chrome.storage.local.get(['autoDownloaderJob', 'autoDownloaderHistory']);
+    const records = [stored.autoDownloaderJob, ...(stored.autoDownloaderHistory || [])]
+        .filter(Boolean).flatMap(job => job.results || []);
+    return records.find(record => record.episodeUrl === episodeUrl && record.status === 'completed' && record.downloadId)?.downloadId || null;
+}
+document.addEventListener('click', async event => {
+    const button = event.target.closest('[data-file]');
+    if (!button) return;
+    const report = text => {
+        const target = button.closest('dialog')?.querySelector('[role="status"]') || $('status') || $('trackerHint');
+        if (target) target.textContent = text;
+    };
+    try {
+        const id = Number(button.dataset.downloadId) || await findDownloadId(button.dataset.episodeUrl);
+        if (!id) throw new Error('No browser download is recorded for this episode (IDM downloads are not tracked).');
+        const [item] = await chrome.downloads.search({ id });
+        if (!item || !item.exists || item.state !== 'complete') throw new Error('The file was moved or deleted.');
+        if (button.dataset.file === 'open') await chrome.downloads.open(id);
+        else chrome.downloads.show(id);
+    } catch (error) {
+        report(error.message);
+    }
+});
+
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>'"]/g, character => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;'
@@ -427,6 +541,35 @@ async function loadHistory() {
         : 'No job history yet.';
 }
 
+async function renderWaiting() {
+    const waiting = (await chrome.storage.local.get('autoDownloaderWaiting')).autoDownloaderWaiting || [];
+    $('waitingPanel').hidden = !waiting.length;
+    $('waitingList').innerHTML = waiting.map((request, index) => {
+        const numbers = (request.episodes || []).map(episode => episode.number);
+        const label = numbers.length === 1 ? `episode ${numbers[0]}` : `${numbers.length} episodes (${numbers[0]}–${numbers.at(-1)})`;
+        return `<div class="waiting-row"><span>${index + 1}. ${escapeHtml(request.title || 'Anime')} · ${escapeHtml(label)}</span>`
+            + `<button class="secondary" data-waiting-remove="${index}" aria-label="Remove from waiting list">✕</button></div>`;
+    }).join('');
+    const idle = !currentJob || !['queued', 'running', 'pausing', 'paused', 'stopping'].includes(currentJob.status);
+    $('waitingStartBtn').hidden = !waiting.length || !idle;
+    const settings = validateOrbitSettings((await chrome.storage.local.get('animeOrbitSettings')).animeOrbitSettings);
+    $('waitingHint').textContent = waiting.length && !inDownloadWindow(settings)
+        ? `Waiting for your download window: starts at ${nextWindowStart(settings).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. “Start now” skips the wait.`
+        : 'Requests from WitAnime pages and “Download next” start one after another.';
+}
+$('waitingList').addEventListener('click', async event => {
+    const button = event.target.closest('[data-waiting-remove]');
+    if (!button) return;
+    await chrome.runtime.sendMessage({ type: 'WAITING_REMOVE', index: Number(button.dataset.waitingRemove) });
+});
+$('waitingStartBtn').addEventListener('click', async () => {
+    const response = await chrome.runtime.sendMessage({ type: 'WAITING_START' });
+    if (!response?.ok) $('status').textContent = response?.error || 'Could not start the waiting list';
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.autoDownloaderWaiting) renderWaiting();
+});
+
 $('clearHistoryBtn').addEventListener('click', async () => {
     await chrome.runtime.sendMessage({ type: 'CLEAR_HISTORY' });
     await loadHistory();
@@ -435,13 +578,17 @@ $('clearHistoryBtn').addEventListener('click', async () => {
 chrome.runtime.onMessage.addListener(message => {
     if (message.type === 'JOB_UPDATED') {
         renderJob(message.job);
+        renderWaiting();
         if (['completed', 'cancelled', 'failed'].includes(message.job.status)) loadHistory();
     }
 });
 
 (async function initialize() {
     savedPrefs = (await chrome.storage.local.get(PREFS_KEY))[PREFS_KEY] || {};
+    $('hostOrder').value = savedPrefs.hostOrder || '';
+    renderHostOrder([]);
     await loadHistory();
+    renderWaiting().catch(() => {});
     const existing = await chrome.runtime.sendMessage({ type: 'GET_JOB' }).catch(() => null);
     if (
         existing?.job

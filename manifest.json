@@ -1,12 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Anime Orbit",
-  "version": "4.4.1",
+  "version": "5.0.0",
   "description": "Follow seasonal anime, get new episode notifications, and manage downloads.",
   "icons": {
-    "16": "icon16.png",
-    "48": "icon48.png",
-    "128": "icon128.png"
+    "16": "assets/icons/icon16.png",
+    "48": "assets/icons/icon48.png",
+    "128": "assets/icons/icon128.png"
   },
   "permissions": [
     "alarms",
@@ -15,11 +15,10 @@
     "notifications",
     "storage",
     "scripting",
-    "tabs"
+    "tabs",
+    "contextMenus",
+    "downloads.open"
   ],
-  "background": {
-    "service_worker": "background.js"
-  },
   "host_permissions": [
     "*://*.witanime.you/*",
     "*://witanime.you/*",
@@ -42,62 +41,181 @@
     "*://send.now/*",
     "*://*.send.now/*"
   ],
+  "optional_host_permissions": [
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "src/background/background.js"
+  },
   "action": {
-    "default_popup": "popup.html",
+    "default_popup": "src/popup/popup.html",
     "default_icon": {
-      "16": "icon16.png",
-      "48": "icon48.png",
-      "128": "icon128.png"
+      "16": "assets/icons/icon16.png",
+      "48": "assets/icons/icon48.png",
+      "128": "assets/icons/icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "src/pages/settings.html",
+    "open_in_tab": true
+  },
+  "commands": {
+    "download-episode": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Download the WitAnime episode in this tab"
+    },
+    "mark-watched": {
+      "suggested_key": {
+        "default": "Alt+Shift+W"
+      },
+      "description": "Mark the episode in this tab as watched"
+    },
+    "next-episode": {
+      "suggested_key": {
+        "default": "Alt+Shift+N"
+      },
+      "description": "Open the next episode"
     }
   },
   "content_scripts": [
     {
-      "matches": ["https://witanime.site/schedule*"],
-      "js": ["witanime-schedule.js", "schedule-content.js"]
+      "matches": [
+        "https://witanime.site/schedule*"
+      ],
+      "js": [
+        "src/shared/witanime-schedule.js",
+        "src/content/witanime/schedule-content.js",
+        "src/content/witanime/schedule-follow.js"
+      ]
     },
     {
-      "matches": ["*://*.mediafire.com/*"],
-      "js": ["mediafire-content.js"]
+      "matches": [
+        "https://witanime.site/anime/*",
+        "https://witanime.site/watch/*",
+        "https://witanime.site/movie/*"
+      ],
+      "js": [
+        "src/shared/witanime-schedule.js",
+        "src/content/witanime/witanime-page.js"
+      ]
     },
     {
-      "matches": ["*://*.workupload.com/*"],
-      "js": ["workupload-content.js"]
+      "matches": [
+        "*://*.mediafire.com/*"
+      ],
+      "js": [
+        "src/content/hosts/mediafire-content.js"
+      ]
     },
     {
-      "matches": ["*://*.mp4upload.com/*"],
-      "js": ["mp4upload-content.js"]
+      "matches": [
+        "*://*.workupload.com/*"
+      ],
+      "js": [
+        "src/content/hosts/workupload-content.js"
+      ]
     },
     {
-      "matches": ["*://*.gofile.io/*"],
-      "js": ["gofile-content.js"]
+      "matches": [
+        "*://*.mp4upload.com/*"
+      ],
+      "js": [
+        "src/content/hosts/mp4upload-content.js"
+      ]
     },
     {
-      "matches": ["*://*.hexload.com/*"],
-      "js": ["hexload-content.js"]
+      "matches": [
+        "*://*.gofile.io/*"
+      ],
+      "js": [
+        "src/content/hosts/gofile-content.js"
+      ]
     },
     {
-      "matches": ["*://wtsrv.xyz/*", "*://*.wtsrv.xyz/*"],
-      "js": ["wtsrv-content.js"]
+      "matches": [
+        "*://*.hexload.com/*"
+      ],
+      "js": [
+        "src/content/hosts/hexload-content.js"
+      ]
     },
     {
-      "matches": ["*://kuhaku.rf.gd/*", "*://*.rf.gd/*"],
-      "js": ["kuhaku-content.js"]
+      "matches": [
+        "*://wtsrv.xyz/*",
+        "*://*.wtsrv.xyz/*"
+      ],
+      "js": [
+        "src/content/hosts/wtsrv-content.js"
+      ]
     },
     {
-      "matches": ["*://*.mega.nz/*"],
-      "js": ["mega-content.js"]
+      "matches": [
+        "*://kuhaku.rf.gd/*",
+        "*://*.rf.gd/*"
+      ],
+      "js": [
+        "src/content/hosts/kuhaku-content.js"
+      ]
     },
     {
-      "matches": ["*://*.mega4upload.net/*"],
-      "js": ["mega4upload-content.js"]
+      "matches": [
+        "*://*.mega.nz/*"
+      ],
+      "js": [
+        "src/content/hosts/mega-content.js"
+      ]
     },
     {
-      "matches": ["*://*.drive.google.com/*", "*://drive.google.com/*", "*://*.drive.usercontent.google.com/*"],
-      "js": ["drive-content.js"]
+      "matches": [
+        "*://*.mega4upload.net/*"
+      ],
+      "js": [
+        "src/content/hosts/mega4upload-content.js"
+      ]
     },
     {
-      "matches": ["*://send.now/*", "*://*.send.now/*"],
-      "js": ["send-content.js"]
+      "matches": [
+        "*://*.drive.google.com/*",
+        "*://drive.google.com/*",
+        "*://*.drive.usercontent.google.com/*"
+      ],
+      "js": [
+        "src/content/hosts/drive-content.js"
+      ]
+    },
+    {
+      "matches": [
+        "*://send.now/*",
+        "*://*.send.now/*"
+      ],
+      "js": [
+        "src/content/hosts/send-content.js"
+      ]
+    },
+    {
+      "matches": [
+        "*://*.mediafire.com/*",
+        "*://*.workupload.com/*",
+        "*://*.mp4upload.com/*",
+        "*://*.gofile.io/*",
+        "*://*.hexload.com/*",
+        "*://wtsrv.xyz/*",
+        "*://*.wtsrv.xyz/*",
+        "*://kuhaku.rf.gd/*",
+        "*://*.rf.gd/*",
+        "*://*.mega.nz/*",
+        "*://*.mega4upload.net/*",
+        "*://*.drive.google.com/*",
+        "*://drive.google.com/*",
+        "*://*.drive.usercontent.google.com/*",
+        "*://send.now/*",
+        "*://*.send.now/*"
+      ],
+      "js": [
+        "src/content/hosts/captcha-watch.js"
+      ]
     }
   ]
 }

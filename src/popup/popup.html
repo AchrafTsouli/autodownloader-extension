@@ -101,15 +101,33 @@
     .history { margin-top: 12px; }
     .history-item { padding: 7px 0; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 11px; }
     .compact { font-size: 11px; }
+    .advanced-options { margin: 4px 0 12px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+    .advanced-options summary { cursor: pointer; font-weight: 700; color: var(--muted); }
+    .advanced-options summary small { font-weight: 400; }
+    .advanced-options[open] summary { margin-bottom: 10px; }
+    .host-order { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 8px; }
+    .host-order li { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+    .host-order li:last-child { border-bottom: 0; }
+    .host-order li span { flex: 1; }
+    .host-order button { width: 28px; padding: 3px 0; font-size: 11px; }
+    .check-row { display: flex; align-items: center; gap: 7px; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--text); font-size: 12px; }
+    .check-row input { width: auto; }
+    #progressPanel button[hidden] { display: none !important; }
+    .file-actions { display: flex; gap: 5px; margin-top: 6px; }
+    button.file-btn { width: auto; padding: 4px 8px; font-size: 10px; font-weight: 600; }
+    #waitingPanel { margin-top: 12px; }
+    .waiting-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+    .waiting-row span { flex: 1; }
+    .waiting-row button { width: auto; padding: 3px 8px; }
   </style>
   <link rel="stylesheet" href="orbit.css">
 </head>
 <body>
   <header>
-    <img src="orbit-mark.svg" alt="">
+    <img src="../../assets/icons/orbit-mark.svg" alt="">
     <div><strong>Anime Orbit</strong></div>
     <button id="notificationSettingsBtn" class="header-button" aria-label="Tracking settings"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Z"/><path d="M10 21h4"/></svg><span class="notification-dot"></span></button>
-    <button id="orbitSettingsBtn" class="header-button" aria-label="Season settings">⚙</button>
+    <button id="orbitSettingsBtn" class="header-button" aria-label="Settings" title="Settings">⚙</button>
   </header>
   <nav class="orbit-tabs" aria-label="Main views">
     <button data-view="week" class="selected">This Week</button>
@@ -124,10 +142,11 @@
     <div id="seasonStrip" class="season-strip" hidden></div>
     <div id="weeklySection" class="section-heading"><h2>Ready to watch</h2><span id="trackerSummary"></span></div>
     <div id="watchlistCards"></div>
+    <section id="siteResults" class="site-results" hidden aria-live="polite"></section>
     <button id="followAnimeBtn">＋ Follow anime</button>
     <div id="seasonArchive" hidden></div>
     <div id="trackerFooter" class="tracker-footer"></div>
-    <p class="hint" id="trackerHint">Open a WitAnime anime page to follow it. Checks run hourly while your browser is open.</p>
+    <p class="hint" id="trackerHint">Open a WitAnime anime page to follow it. New episodes are checked every 10–15 minutes around each anime’s release day, less often the rest of the week.</p>
   </section>
   <div id="downloadsView" hidden>
   <main>
@@ -149,51 +168,64 @@
         <div class="field" id="toField"><label for="toEp">To</label><input id="toEp" type="number" min="1"></div>
       </div>
 
-      <div class="two">
-        <div class="field">
-          <label for="quality">Preferred quality</label>
-          <select id="quality"></select>
-        </div>
-        <div class="field">
-          <label for="host">Preferred host</label>
-          <select id="host"><option value="auto">Auto</option></select>
-        </div>
-      </div>
-
-      <div class="two">
-        <div class="field">
-          <label for="version">Version</label>
-          <select id="version"><option value="">Any</option></select>
-        </div>
-        <div class="field">
-          <label for="language">Language</label>
-          <select id="language"><option value="">Any</option></select>
-        </div>
-      </div>
-
       <div class="field">
-        <label for="downloadManager">Download manager</label>
-        <select id="downloadManager">
-          <option value="browser">Browser downloads</option>
-          <option value="external">IDM / external manager</option>
-        </select>
+        <label for="quality">Quality</label>
+        <select id="quality"></select>
       </div>
 
-      <div class="field">
-        <label for="hostOrder">Automatic host order</label>
-        <input id="hostOrder" type="text" placeholder="mediafire, workupload, gofile">
-      </div>
+      <details id="advancedOptions" class="advanced-options">
+        <summary>Advanced options <small id="advancedSummary"></small></summary>
+        <div class="two">
+          <div class="field">
+            <label for="host">Preferred host</label>
+            <select id="host"><option value="auto">Auto</option></select>
+          </div>
+          <div class="field">
+            <label for="downloadManager">Download manager</label>
+            <select id="downloadManager">
+              <option value="browser">Browser downloads</option>
+              <option value="external">IDM / external manager</option>
+            </select>
+          </div>
+        </div>
 
-      <div class="field">
-        <label for="fallbackMode">Unavailable option</label>
-        <select id="fallbackMode">
-          <option value="fallback">Preferred, then best available</option>
-          <option value="lower">Only same or lower quality</option>
-          <option value="smallest">Prefer smallest available</option>
-          <option value="strict">Fail that episode</option>
-        </select>
-      </div>
+        <div class="two">
+          <div class="field">
+            <label for="version">Version</label>
+            <select id="version"><option value="">Any</option></select>
+          </div>
+          <div class="field">
+            <label for="language">Language</label>
+            <select id="language"><option value="">Any</option></select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="fallbackMode">If that quality is missing</label>
+          <select id="fallbackMode">
+            <option value="fallback">Use the best available</option>
+            <option value="lower">Only same or lower quality</option>
+            <option value="smallest">Prefer smallest available</option>
+            <option value="strict">Skip that episode</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label id="hostOrderLabel">Automatic host order</label>
+          <input id="hostOrder" type="hidden">
+          <ol id="hostOrderList" class="host-order" aria-labelledby="hostOrderLabel"></ol>
+          <p class="hint compact">Tried top to bottom. Hosts that recently asked for a captcha are tried last automatically.</p>
+        </div>
+
+        <label class="check-row"><input id="organizeFiles" type="checkbox" checked> Save as “Anime Orbit/Title/Title - E01 [FHD].mp4”</label>
+      </details>
       <button id="startBtn" disabled>Start download queue</button>
+    </section>
+
+    <section class="panel" id="waitingPanel" hidden>
+      <div class="progress-head"><strong>Waiting list</strong><button class="secondary compact" id="waitingStartBtn" style="width:auto;padding:5px 8px" hidden>Start now</button></div>
+      <p class="hint compact" id="waitingHint">Requests from WitAnime pages and “Download next” start one after another.</p>
+      <div id="waitingList"></div>
     </section>
 
     <section class="panel" id="progressPanel">
@@ -241,12 +273,13 @@
     <div id="animeDetailContent"></div>
     <p id="animeDetailError" class="hint" role="status"></p>
   </dialog>
-  <script src="host-config.js"></script>
+  <script src="../shared/site-config.js"></script>
+  <script src="../shared/host-config.js"></script>
   <script src="popup.js"></script>
-  <script src="tracker-schedule.js"></script>
-  <script src="tracker-progress.js"></script>
-  <script src="orbit-library.js"></script>
-  <script src="witanime-schedule.js"></script>
+  <script src="../shared/tracker-schedule.js"></script>
+  <script src="../shared/tracker-progress.js"></script>
+  <script src="../shared/orbit-library.js"></script>
+  <script src="../shared/witanime-schedule.js"></script>
   <script src="tracker-popup.js"></script>
   <script src="anime-detail.js"></script>
   <script src="library-ui.js"></script>

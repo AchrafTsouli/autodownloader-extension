@@ -4,6 +4,7 @@
     function normalizeHostLabel(label) {
         const aliases = {
             'google drive': 'drive',
+            'google': 'drive',
             'mega.nz': 'mega',
             'rf': 'kuhaku',
             'rf.gd': 'kuhaku',
@@ -133,8 +134,7 @@
     }
 
     function isModernWatchPage() {
-        return /(^|\.)witanime\.site$/i.test(location.hostname)
-            && (/^\/watch\/[^/]+\/\d+\/?$/i.test(location.pathname)
+        return (/^\/watch\/[^/]+\/\d+\/?$/i.test(location.pathname)
                 || /^\/watch\/movie\/[^/]+\/?$/i.test(location.pathname)
                 || (/^\/movie\/[^/]+\/?$/i.test(location.pathname) && Boolean(csrfToken())));
     }

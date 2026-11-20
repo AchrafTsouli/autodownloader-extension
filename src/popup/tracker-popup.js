@@ -17,7 +17,7 @@ async function orbitMessage(message) {
 }
 async function syncScheduleFromCurrentTab(tab) {
     if (!tab) [tab] = await chrome.tabs.query({active:true,currentWindow:true});
-    if (!/^https:\/\/witanime\.site\//.test(tab?.url || '')) return;
+    if (!isSiteUrl(tab?.url || '')) return;
     try {
         // Use the user's logged-in site session; anonymous schedule requests
         // can return WitAnime's own 403 page.
@@ -28,6 +28,27 @@ async function syncScheduleFromCurrentTab(tab) {
         }});
         if (result) await orbitMessage({type:'TRACKER_SCHEDULE_SYNC',entries:parseWitAnimeSchedule(result)});
     } catch { /* Keep the last verified WitAnime schedule when unavailable. */ }
+}
+// First unwatched episode that has not been downloaded yet.
+function nextDownload(item) {
+    const info = animeProgress(item);
+    return info.available.find(number => !info.watched.includes(number) && !(item.downloadedEpisodes || []).includes(number)) ?? null;
+}
+async function downloadNextEpisode(item) {
+    const number = nextDownload(item);
+    if (number === null) throw new Error('Every unwatched episode is already downloaded');
+    const request = {type:'QUICK_DOWNLOAD', title:item.title, episodes:[{number, url:`${item.url.replace('/anime/','/watch/')}/${number}`}]};
+    let response = await chrome.runtime.sendMessage(request);
+    if (response?.duplicates?.length) {
+        if (!confirm(`Episode ${number} of ${item.title} was already downloaded. Download again?`)) return;
+        response = await chrome.runtime.sendMessage({...request, force:true});
+    }
+    if (!response?.ok) throw new Error(response?.error || 'Could not start the download');
+    $('trackerHint').textContent = response.startsAt
+        ? `${item.title} episode ${number} will download at ${new Date(response.startsAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})} (download window).`
+        : response.waiting
+        ? `${item.title} episode ${number} added to the waiting list (#${response.position}).`
+        : `Downloading ${item.title} episode ${number}. Progress is under Downloads.`;
 }
 function renderOrbit() {
     const season = $('trackSeason').value;
@@ -47,6 +68,7 @@ function renderOrbit() {
     $('weeklyStrip').hidden = seasonsView;
     $('calendarFilters').hidden = seasonsView;
     $('seasonStrip').hidden = !seasonsView;
+    $('seasonSettings').hidden = !seasonsView; // season/year picker lives in the Seasons view
     $('weeklySection').hidden = seasonsView;
     $('seasonArchive').hidden = !seasonsView;
     $('watchlistCards').classList.toggle('seasons-grid', seasonsView);
@@ -71,7 +93,7 @@ function renderOrbit() {
         const releaseDay = releaseWeekday(item);
         const schedule = releaseDay === null ? 'Not in WitAnime’s schedule' : `${weekdayNames[releaseDay]} · ${Number.isInteger(item.siteReleaseDay) ? 'WitAnime' : 'manual fallback'}`;
         const progress = info.total ? info.count/info.total*100 : 0;
-        return `<article class="anime-card" data-id="${item.id}">${poster}${controls}<div class="anime-body"><strong>${escapeHtml(item.title)}</strong><div class="anime-meta">${fresh && !seasonsView ? '<span class="new-badge">UNWATCHED</span>' : ''}${seasonsView ? `${item.watched} of ${item.latest} episodes watched` : `Episode ${item.latest} available`}${item.paused ? ' · Paused' : ''}</div><div class="anime-meta">${escapeHtml(schedule)}</div>${seasonsView ? `<div class="card-progress"><span style="width:${progress}%"></span></div><button class="track-toggle ${item.paused ? 'paused' : ''}" data-action="pause" aria-label="${item.paused ? 'Resume' : 'Pause'} tracking" aria-pressed="${!item.paused}"><span></span></button>` : `<div class="anime-meta"><button class="progress-edit" data-action="watched">Watched ${item.watched} of ${item.latest} ✎</button> · ${escapeHtml(checked)}</div><button class="anime-open" data-action="open">▶ &nbsp; Open episode</button>`}${item.error ? `<div class="anime-meta">${escapeHtml(item.error)}</div>` : ''}</div></article>`;
+        return `<article class="anime-card" data-id="${item.id}">${poster}${controls}<div class="anime-body"><strong>${escapeHtml(item.title)}</strong><div class="anime-meta">${fresh && !seasonsView ? '<span class="new-badge">UNWATCHED</span>' : ''}${seasonsView ? `${item.watched} of ${item.latest} episodes watched` : `Episode ${item.latest} available`}${item.paused ? ' · Paused' : ''}</div><div class="anime-meta">${escapeHtml(schedule)}</div>${seasonsView ? `<div class="card-progress"><span style="width:${progress}%"></span></div><button class="track-toggle ${item.paused ? 'paused' : ''}" data-action="pause" aria-label="${item.paused ? 'Resume' : 'Pause'} tracking" aria-pressed="${!item.paused}"><span></span></button>` : `<div class="anime-meta"><button class="progress-edit" data-action="watched">Watched ${item.watched} of ${item.latest} ✎</button> · ${escapeHtml(checked)}</div><div class="anime-next-actions"><button class="anime-open" data-action="open">▶ &nbsp; ${info.next !== null ? `Watch episode ${info.next}` : 'Open anime'}</button>${nextDownload(item) !== null ? `<button class="anime-open secondary" data-action="download_next">⬇ Download ${nextDownload(item)}</button>` : ''}</div>`}${item.error ? `<div class="anime-meta">${escapeHtml(item.error)}</div>` : ''}</div></article>`;
     }).join('') : (calendarFilter !== 'all' && !seasonsView ? '<div class="empty-orbit"><strong>No releases on this day</strong>Unknown schedules are under Unscheduled. Set a release day from an anime’s menu.</div>' : '<div class="empty-orbit"><strong>Your season starts here</strong>Follow an anime from its WitAnime page. New episodes will appear here.</div>');
     document.querySelectorAll('#calendarFilters [data-calendar]').forEach(button => button.classList.toggle('selected', button.dataset.calendar === calendarFilter));
     document.querySelectorAll('.anime-body strong').forEach(title => {title.tabIndex=0;title.setAttribute('role','button');title.setAttribute('aria-label',`View details: ${title.textContent}`);});
@@ -106,6 +128,10 @@ $('watchlistCards').addEventListener('click', async event => {
             const item = orbitList.find(entry => entry.id === id);
             const next=animeProgress(item).next;
             await chrome.tabs.create({ url: next ? `${item.url.replace('/anime/','/watch/')}/${next}` : item.url });
+        } else if (button.dataset.action === 'download_next') {
+            button.disabled = true;
+            try { await downloadNextEpisode(orbitList.find(entry => entry.id === id)); }
+            finally { button.disabled = false; }
         } else if (['watched','schedule'].includes(button.dataset.action)) openAnimeEditor(id, button.dataset.action);
         else await orbitMessage({type:'TRACKER_UPDATE', id, action:button.dataset.action});
     } catch (error) { $('trackerHint').textContent = error.message; }
@@ -120,16 +146,16 @@ $('followAnimeBtn').addEventListener('click', async () => {
     try {
         const [tab] = await chrome.tabs.query({active:true, currentWindow:true});
         await syncScheduleFromCurrentTab(tab);
-        const [{result}] = await chrome.scripting.executeScript({target:{tabId:tab.id}, func:() => {
+        const [{result}] = await chrome.scripting.executeScript({target:{tabId:tab.id}, args:[siteOrigin()], func:origin => {
             const match = location.pathname.match(/^\/(?:anime|watch)\/([^/]+)/);
-            if (location.hostname !== 'witanime.site' || !match) throw new Error('Open a WitAnime anime page');
+            if (location.origin !== origin || !match) throw new Error('Open a WitAnime anime page');
             const episodes = [...document.querySelectorAll('a[href]')].map(link => {
                 const url = new URL(link.href, location.href);
                 const route = url.pathname.match(/^\/watch\/([^/]+)\/(\d+)\/?$/);
                 return url.origin === location.origin && route?.[1] === match[1] ? {number:Number(route[2]), url:url.href} : null;
             }).filter(Boolean).sort((a,b) => a.number-b.number);
-            return {url:`https://witanime.site/anime/${match[1]}`, title:document.querySelector('h1')?.textContent.trim() || document.title,
-                poster:[...document.images].map(image => image.currentSrc || image.src).find(url => /^https:\/\/images\.witanime\.site\/posters\//.test(url)) || document.querySelector('meta[property="og:image"]')?.content || '',
+            return {url:`${location.origin}/anime/${match[1]}`, title:document.querySelector('h1')?.textContent.trim() || document.title,
+                poster:[...document.images].map(image => image.currentSrc || image.src).find(url => url.startsWith(`https://images.${location.hostname.replace(/^www\./,'')}/posters/`)) || document.querySelector('meta[property="og:image"]')?.content || '',
                 description:document.querySelector('meta[name="description"]')?.content || '',
                 episodes:[...new Set(episodes.map(item => item.number))], latestUrl:episodes.at(-1)?.url};
         }});
@@ -146,10 +172,7 @@ $('seasonArchive').addEventListener('click', event => {
     const label = event.target.closest('[data-archive]')?.dataset.archive;
     if (label) { const [season,year] = label.split(' '); $('trackSeason').value=season; $('trackYear').value=year; renderOrbit(); }
 });
-$('orbitSettingsBtn').addEventListener('click', () => {
-    $('seasonSettings').hidden = !$('seasonSettings').hidden;
-    $('trackerHint').textContent = 'Choose the season and year for your watchlist. Use each card’s menu to pause notifications.';
-});
+$('orbitSettingsBtn').addEventListener('click', () => chrome.runtime.openOptionsPage());
 for (const id of ['weeklyStrip','calendarFilters']) $(id).addEventListener('click', event => {
     const button = event.target.closest('[data-calendar]');
     if (button) { calendarFilter = button.dataset.calendar; renderOrbit(); }
