@@ -44,7 +44,7 @@ src/
   pages/                 Full-page views: welcome.html, settings.html, stats.html
 tests/run-tests.js       Regression tests (Node, no dependencies)
 tools/                   Developer helpers (UI preview screenshots, icon rendering)
-docs/                    Roadmap, verification notes, upgrade checklist, screenshots
+docs/                    Roadmap, verification notes, upgrade checklist
 ```
 
 ## Tests
