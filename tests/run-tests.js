@@ -244,8 +244,12 @@ async function testDownloadLifecycle() {
     assert.equal((await message({type:'HOST_DOWNLOAD_TRIGGERED',host:'mediafire'})).ok,false,'unrelated tabs must not fake manager handoffs');
     // A genuine child tab remains associated with the pending download.
     handlers.tab({id:21,openerTabId:20});
+    assert.equal((await message({type:'HOST_CLAIM'},20)).ok,true,'the queue tab must be claimed for host automation');
+    assert.equal((await message({type:'HOST_CLAIM'},21)).ok,true,'a redirect child tab must be claimed too');
+    assert.equal((await message({type:'HOST_CLAIM'},99)).ok,false,'a tab the user opened must never be claimed');
     assert.equal((await message({type:'HOST_DOWNLOAD_TRIGGERED',host:'mediafire'},21)).ok,true);
     assert.equal((await waiting).external,true);
+    assert.equal((await message({type:'HOST_CLAIM'},20)).ok,false,'a tab is released once its download started');
 
     let claimed=false;
     const correlated=sandbox.api.waitForDownloadStart(20,1000,{host:'mediafire'}).then(item => {claimed=true;return item;});
@@ -274,6 +278,102 @@ async function testDownloadLifecycle() {
     assert.equal(record.status,'completed','worker recovery must catch downloads completed while asleep');
     assert.equal(job.status,'completed');
     assert.equal(typeof handlers.alarm,'function','recovery must also run after MV3 worker restarts');
+}
+
+// Host scripts that click download controls must do nothing in tabs the
+// background has not claimed (the user browsing Drive, Mega, Mediafire...).
+async function testHostClaimGate() {
+    const gated = ['drive','gofile','hexload','mediafire','mega','mega4upload','mp4upload','workupload'];
+    const manifest = JSON.parse(fs.readFileSync(path.join(root,'manifest.json'),'utf8'));
+    for (const host of gated) {
+        const entry = manifest.content_scripts.find(cs => cs.js.includes(`src/content/hosts/${host}-content.js`));
+        assert.deepEqual(entry.js, ['src/content/hosts/host-claim.js', `src/content/hosts/${host}-content.js`],
+            `${host} must load the claim gate first`);
+    }
+    const claimScript = fs.readFileSync(srcFile('host-claim.js'),'utf8');
+    for (const host of gated) {
+        for (const claimed of [false, true]) {
+            let clicks = 0;
+            const intervals = [];
+            const button = {click() {clicks++;}, offsetParent:{}, disabled:false, tagName:'BUTTON', textContent:'Download', value:'Download',
+                getAttribute:() => 'Download', removeAttribute() {}, classList:{contains:() => true, remove() {}}};
+            const document = {title:'', getElementById:() => button, querySelector:() => button, querySelectorAll:() => [button]};
+            const window = {}; window.top = window;
+            const messages = [];
+            const sandbox = {window, document, console:{log() {}, warn() {}},
+                setInterval:fn => intervals.push(fn), clearInterval() {}, setTimeout() {},
+                chrome:{runtime:{sendMessage:async message => {messages.push(message.type);
+                    return message.type === 'HOST_CLAIM' ? {ok:claimed} : {ok:true};}}}};
+            vm.runInNewContext(claimScript + '\n' + fs.readFileSync(srcFile(`${host}-content.js`),'utf8'), sandbox);
+            await new Promise(resolve => setImmediate(resolve));
+            for (let tick = 0; tick < 3; tick++) intervals.forEach(fn => fn());
+            assert.equal(messages[0], 'HOST_CLAIM', `${host} must ask before acting`);
+            if (claimed) assert.ok(clicks > 0, `${host} must still automate a claimed queue tab`);
+            else assert.equal(clicks, 0, `${host} must not click anything in an unclaimed tab`);
+        }
+    }
+}
+
+// Concurrent waiting-list writes must not lose requests, and removal must
+// never delete the wrong entry.
+async function testWaitingListLock() {
+    const store = {}, handlers = {};
+    const tick = () => new Promise(resolve => setImmediate(resolve));
+    const sandbox = {console,URL,setTimeout,clearTimeout,setInterval,clearInterval,structuredClone,
+        crypto:require('node:crypto').webcrypto,importScripts() {},
+        chrome:{
+            runtime:{onMessage:{addListener:fn => {handlers.message=fn;}},onStartup:eventStub(),getPlatformInfo() {},sendMessage:async () => {}},
+            alarms:{create() {},onAlarm:eventStub()},
+            tabs:{onCreated:eventStub(),onUpdated:eventStub()},
+            downloads:{onCreated:eventStub(),onChanged:eventStub()},
+            action:{setBadgeBackgroundColor:async () => {},setBadgeText:async () => {}},notifications:{create:async () => {}},
+            storage:{local:{
+                get:async keys => {await tick();return Object.fromEntries([].concat(keys).filter(key => key in store).map(key => [key,structuredClone(store[key])]));},
+                set:async values => {await tick();Object.assign(store,structuredClone(values));}
+            }}
+        }};
+    vm.runInNewContext(['site-config.js','host-config.js','queue-tools.js','orbit-library.js','background.js']
+        .map(file => fs.readFileSync(srcFile(file),'utf8')).join('\n')
+        + '\nglobalThis.api={quickDownload,setJob:job => {activeJob=job;}};', sandbox);
+    sandbox.api.setJob({status:'running',results:[],episodes:[]});
+    const request = number => ({force:true,title:`Anime ${number}`,episodes:[{number,url:`https://witanime.site/watch/anime-${number}/1`}]});
+    const results = await Promise.all([1,2,3].map(number => sandbox.api.quickDownload(request(number))));
+    assert.ok(results.every(result => result.waiting), 'requests behind a busy queue must wait');
+    assert.deepEqual(store.autoDownloaderWaiting.map(item => item.title), ['Anime 1','Anime 2','Anime 3'],
+        'simultaneous requests must all be kept in the waiting list');
+
+    const message = data => new Promise(resolve => handlers.message(data,{},resolve));
+    const [first, second] = store.autoDownloaderWaiting;
+    assert.equal((await message({type:'WAITING_REMOVE'})).ok,false,'a missing index must not remove the first request');
+    assert.equal((await message({type:'WAITING_REMOVE',index:7})).ok,false);
+    assert.equal((await message({type:'WAITING_REMOVE',index:1,queuedAt:first.queuedAt - 1})).ok,false,
+        'a stale popup must not remove a different request');
+    assert.equal(store.autoDownloaderWaiting.length,3);
+    assert.equal((await message({type:'WAITING_REMOVE',index:1,queuedAt:second.queuedAt})).ok,true);
+    assert.deepEqual(store.autoDownloaderWaiting.map(item => item.title), ['Anime 1','Anime 3']);
+
+    // hostAutoClick: tabs the user opened are claimed only while it is on.
+    const claim = () => new Promise(resolve => handlers.message({type:'HOST_CLAIM'},{tab:{id:77}},resolve));
+    for (const hostAutoClick of [true,false]) {
+        sandbox.orbitSettings = async () => sandbox.validateOrbitSettings({hostAutoClick});
+        assert.equal((await claim()).ok,hostAutoClick,`user-opened host tabs with hostAutoClick=${hostAutoClick}`);
+    }
+    assert.equal(sandbox.validateOrbitSettings({}).hostAutoClick,true,'automatic host downloads are on by default');
+}
+
+// anime-content.js runs in the page and keeps its own copy of detectHost;
+// both copies must classify hosts identically.
+function testDetectHostParity() {
+    const injected = fs.readFileSync(srcFile('anime-content.js'),'utf8').match(/function detectHost\(url\) \{[\s\S]*?\r?\n    \}\r?\n/)?.[0];
+    assert.ok(injected, 'detectHost must be found in anime-content.js');
+    const context = {URL};
+    vm.runInNewContext(fs.readFileSync(srcFile('host-config.js'),'utf8') + '\nglobalThis.shared=detectHost;', context);
+    vm.runInNewContext(injected + '\nglobalThis.page=detectHost;', context);
+    const urls = ['https://www.mediafire.com/file/x','https://workupload.com/file/x','https://www.mp4upload.com/x','https://gofile.io/d/x',
+        'https://hexload.com/x','https://kuhaku.rf.gd/x','https://a.wtsrv.xyz/x','https://www.mega4upload.net/x','https://mega.nz/file/x',
+        'https://drive.google.com/uc?id=x','https://drive.usercontent.google.com/download?id=x','https://send.now/x','https://example.org/x','not a url'];
+    for (const url of urls) assert.equal(context.shared(url), context.page(url), `detectHost differs for ${url}`);
+    assert.equal(context.shared('https://drive.usercontent.google.com/download?id=x'), 'drive');
 }
 
 function testExtensionReferences() {
@@ -751,6 +851,9 @@ function testWitAnimeHtml() {
     await testEpisodeTabRecovery();
     await testModernGateNavigation();
     await testDownloadLifecycle();
+    await testHostClaimGate();
+    await testWaitingListLock();
+    testDetectHostParity();
     await testModernExtraction();
     await testRateLimits();
     await testParallelQueue();

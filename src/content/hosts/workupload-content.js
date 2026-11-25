@@ -1,7 +1,7 @@
 // Best-effort auto-click for workupload.com. Selectors are a guess (workupload
 // typically shows a countdown before revealing the real download button) —
 // adjust these if they don't match the live page.
-(function () {
+orbitWhenClaimed(function () {
     const timeoutMs = 10000;
     const pollMs = 500;
     const start = Date.now();
@@ -33,4 +33,4 @@
             console.warn('[workupload] Could not find a download button automatically. Please click manually.');
         }
     }, pollMs);
-})();
+});

@@ -1,4 +1,4 @@
-(function () {
+orbitWhenClaimed(function () {
     const startedAt = Date.now();
     const timer = setInterval(() => {
         const control = document.getElementById('uc-download-link')
@@ -14,4 +14,4 @@
             console.log('[drive] No confirmation page appeared; direct download may already be active');
         }
     }, 250);
-})();
+});

@@ -1,7 +1,7 @@
 // Mp4upload commonly delays the real download control with a ~30 second
 // countdown. Keep watching until the control becomes actionable instead of
 // clicking an early placeholder and immediately stopping.
-(function () {
+orbitWhenClaimed(function () {
     const timeoutMs = 120000;
     const pollMs = 500;
     const startedAt = Date.now();
@@ -104,4 +104,4 @@
             console.warn('[mp4upload] Timed out waiting for the download to start');
         }
     }, pollMs);
-})();
+});

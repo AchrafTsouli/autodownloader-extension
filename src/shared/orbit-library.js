@@ -55,6 +55,9 @@ function validateOrbitSettings(value = {}) {
         autoRetry:value.autoRetry !== false,    // retry failed episodes once after 30 min
         weeklySummary:value.weeklySummary !== false,
         windowEnabled:!!value.windowEnabled, windowStart, windowEnd,
+        // On by default: file-host pages you open yourself (MediaFire, Mega,
+        // Drive...) also start their download automatically, not only queue tabs.
+        hostAutoClick:value.hostAutoClick !== false,
         cleanupOffer:!!value.cleanupOffer};      // M8: offer to delete files of watched episodes (off by default)
 }
 // Weekly summary: Sundays from 10:00 local time, at most once per week.

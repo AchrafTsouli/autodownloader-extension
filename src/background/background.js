@@ -132,25 +132,50 @@ async function quickDownload(message, sourceTabId) {
     // Outside the download window (M5) requests wait until it opens.
     const settings = typeof orbitSettings === 'function' ? await orbitSettings() : null;
     const outsideWindow = Boolean(settings && !inDownloadWindow(settings));
-    if (outsideWindow || jobIsBusy(await getJob())) {
-        const waiting = await waitingRequests();
-        if (waiting.length >= MAX_WAITING) throw new Error(`The waiting list is full (${MAX_WAITING} requests)`);
-        waiting.push({ ...request, queuedAt: Date.now() });
-        await chrome.storage.local.set({ [WAITING_KEY]: waiting });
-        return { ok: true, waiting: true, position: waiting.length,
-            startsAt: outsideWindow ? nextWindowStart(settings).getTime() : null };
-    }
-    return { ok: true, job: await startDownloadJob(request) };
+    // Decide and write under the waiting lock, so a request is never lost to
+    // (or started twice by) startNextWaiting changing the list at the same time.
+    return withWaitingLock(async () => {
+        if (outsideWindow || jobIsBusy(await getJob())) {
+            const waiting = await waitingRequests();
+            if (waiting.length >= MAX_WAITING) throw new Error(`The waiting list is full (${MAX_WAITING} requests)`);
+            waiting.push({ ...request, queuedAt: Date.now() });
+            await chrome.storage.local.set({ [WAITING_KEY]: waiting });
+            return { ok: true, waiting: true, position: waiting.length,
+                startsAt: outsideWindow ? nextWindowStart(settings).getTime() : null };
+        }
+        return { ok: true, job: await startDownloadJob(request) };
+    });
 }
 
 async function waitingRequests() {
     return (await chrome.storage.local.get(WAITING_KEY))[WAITING_KEY] || [];
 }
 
+// Every read-modify-write of the waiting list goes through this lock.
 let waitingLock = Promise.resolve();
+function withWaitingLock(action) {
+    const task = waitingLock.then(action);
+    waitingLock = task.catch(() => {});
+    return task;
+}
+
+// Remove one waiting request. `queuedAt` identifies the entry the popup
+// showed, so a list that changed meanwhile never loses the wrong request.
+function removeWaiting(index, queuedAt) {
+    return withWaitingLock(async () => {
+        const waiting = await waitingRequests();
+        if (!Number.isInteger(index) || index < 0 || index >= waiting.length
+            || (queuedAt !== undefined && waiting[index].queuedAt !== queuedAt)) {
+            throw new Error('The waiting list changed; try again');
+        }
+        waiting.splice(index, 1);
+        await chrome.storage.local.set({ [WAITING_KEY]: waiting });
+    });
+}
+
 // ignoreWindow: the user pressed "Start now", so the download window is skipped.
 function startNextWaiting({ ignoreWindow = false } = {}) {
-    const task = waitingLock.then(async () => {
+    return withWaitingLock(async () => {
         if (jobIsBusy(await getJob())) return;
         if (!ignoreWindow && typeof orbitSettings === 'function' && !inDownloadWindow(await orbitSettings())) return;
         const [next, ...rest] = await waitingRequests();
@@ -166,8 +191,6 @@ function startNextWaiting({ ignoreWindow = false } = {}) {
             }).catch(() => {});
         }
     });
-    waitingLock = task.catch(() => {});
-    return task;
 }
 const pendingDownloadTabs = new Map();
 const cancellationWaiters = new Set();
@@ -1072,10 +1095,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             return;
         }
         if (message.type === 'WAITING_REMOVE') {
-            const waiting = await waitingRequests();
-            waiting.splice(Number(message.index), 1);
-            await chrome.storage.local.set({ [WAITING_KEY]: waiting });
+            await removeWaiting(message.index, message.queuedAt);
             sendResponse({ ok: true });
+            return;
+        }
+        if (message.type === 'HOST_CLAIM') {
+            // File-host scripts always act in tabs a queued episode is waiting
+            // on (including child tabs a redirect opened). In tabs the user
+            // opened themselves they act only when "hostAutoClick" is on.
+            const tabId = sender.tab?.id;
+            const queued = Boolean(tabId && pendingDownloadTabs.has(tabId));
+            const everywhere = !queued && typeof orbitSettings === 'function'
+                && (await orbitSettings().catch(() => null))?.hostAutoClick === true;
+            sendResponse({ ok: queued || everywhere });
             return;
         }
         if (message.type === 'WAITING_START') {

@@ -67,7 +67,7 @@ const settingFields = {
     setAutoWatch: ['autoWatch', 'checked'], setBadge: ['badge', 'checked'], setWeekly: ['weeklySummary', 'checked'],
     setQuiet: ['quietEnabled', 'checked'], setQuietStart: ['quietStart', 'number'], setQuietEnd: ['quietEnd', 'number'],
     setTheme: ['theme', 'value'], setDensity: ['density', 'value'], setSpoiler: ['spoilerSafe', 'checked'], setAutoRetry: ['autoRetry', 'checked'],
-    setCleanup: ['cleanupOffer', 'checked'], setWindow: ['windowEnabled', 'checked'], setWindowStart: ['windowStart', 'number'], setWindowEnd: ['windowEnd', 'number']
+    setCleanup: ['cleanupOffer', 'checked'], setHostAutoClick: ['hostAutoClick', 'checked'], setWindow: ['windowEnabled', 'checked'], setWindowStart: ['windowStart', 'number'], setWindowEnd: ['windowEnd', 'number']
 };
 function renderSettings() {
     for (const [id, [key, kind]] of Object.entries(settingFields)) {

@@ -1,4 +1,4 @@
-(function () {
+orbitWhenClaimed(function () {
     const startedAt = Date.now();
     const timer = setInterval(() => {
         const button = document.getElementById('downloadButton');
@@ -15,4 +15,4 @@
             console.warn('[mediafire] Download button was not found');
         }
     }, 250);
-})();
+});

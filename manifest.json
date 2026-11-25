@@ -106,6 +106,7 @@
         "*://*.mediafire.com/*"
       ],
       "js": [
+        "src/content/hosts/host-claim.js",
         "src/content/hosts/mediafire-content.js"
       ]
     },
@@ -114,6 +115,7 @@
         "*://*.workupload.com/*"
       ],
       "js": [
+        "src/content/hosts/host-claim.js",
         "src/content/hosts/workupload-content.js"
       ]
     },
@@ -122,6 +124,7 @@
         "*://*.mp4upload.com/*"
       ],
       "js": [
+        "src/content/hosts/host-claim.js",
         "src/content/hosts/mp4upload-content.js"
       ]
     },
@@ -130,6 +133,7 @@
         "*://*.gofile.io/*"
       ],
       "js": [
+        "src/content/hosts/host-claim.js",
         "src/content/hosts/gofile-content.js"
       ]
     },
@@ -138,6 +142,7 @@
         "*://*.hexload.com/*"
       ],
       "js": [
+        "src/content/hosts/host-claim.js",
         "src/content/hosts/hexload-content.js"
       ]
     },
@@ -164,6 +169,7 @@
         "*://*.mega.nz/*"
       ],
       "js": [
+        "src/content/hosts/host-claim.js",
         "src/content/hosts/mega-content.js"
       ]
     },
@@ -172,6 +178,7 @@
         "*://*.mega4upload.net/*"
       ],
       "js": [
+        "src/content/hosts/host-claim.js",
         "src/content/hosts/mega4upload-content.js"
       ]
     },
@@ -182,6 +189,7 @@
         "*://*.drive.usercontent.google.com/*"
       ],
       "js": [
+        "src/content/hosts/host-claim.js",
         "src/content/hosts/drive-content.js"
       ]
     },

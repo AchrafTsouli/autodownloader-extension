@@ -9,7 +9,7 @@
 // the "is-ready" class (same timing a human would experience) and clicks
 // it. chrome.downloads.onCreated (background.js) detects the resulting
 // download; this script only drives the two clicks.
-(function () {
+orbitWhenClaimed(function () {
     const timeoutMs = 150000;
     const pollMs = 500;
     const startedAt = Date.now();
@@ -63,4 +63,4 @@
             console.warn('[mega4upload] Timed out waiting for the download to become ready');
         }
     }, pollMs);
-})();
+});

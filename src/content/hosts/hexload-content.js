@@ -1,7 +1,7 @@
 // Best-effort auto-click for hexload.com. Mirrors the mediafire-style
 // pattern (countdown, then a direct download button) — selectors are a
 // guess, adjust if they don't match the live page.
-(function () {
+orbitWhenClaimed(function () {
     const timeoutMs = 10000;
     const pollMs = 500;
     const start = Date.now();
@@ -29,4 +29,4 @@
             console.warn('[hexload] Could not find a download button automatically. Please click manually.');
         }
     }, pollMs);
-})();
+});

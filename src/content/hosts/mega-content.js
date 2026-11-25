@@ -14,7 +14,7 @@
 // timeout (it's pure UI, appears fast), but the blob-wait phase gets a
 // much longer one, with periodic progress logs so it's clear it's still
 // working rather than stuck.
-(function () {
+orbitWhenClaimed(function () {
     const findButtonTimeoutMs = 15000;
     const blobWaitTimeoutMs = 10 * 60 * 1000; // large files can take several minutes
     const pollMs = 500;
@@ -69,4 +69,4 @@
             console.log(`[mega] Still waiting for Mega to prepare the file... (${Math.round(elapsed / 1000)}s)`);
         }
     }, pollMs);
-})();
+});

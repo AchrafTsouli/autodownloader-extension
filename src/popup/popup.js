@@ -548,7 +548,7 @@ async function renderWaiting() {
         const numbers = (request.episodes || []).map(episode => episode.number);
         const label = numbers.length === 1 ? `episode ${numbers[0]}` : `${numbers.length} episodes (${numbers[0]}–${numbers.at(-1)})`;
         return `<div class="waiting-row"><span>${index + 1}. ${escapeHtml(request.title || 'Anime')} · ${escapeHtml(label)}</span>`
-            + `<button class="secondary" data-waiting-remove="${index}" aria-label="Remove from waiting list">✕</button></div>`;
+            + `<button class="secondary" data-waiting-remove="${index}" data-queued-at="${Number(request.queuedAt) || ''}" aria-label="Remove from waiting list">✕</button></div>`;
     }).join('');
     const idle = !currentJob || !['queued', 'running', 'pausing', 'paused', 'stopping'].includes(currentJob.status);
     $('waitingStartBtn').hidden = !waiting.length || !idle;
@@ -560,7 +560,13 @@ async function renderWaiting() {
 $('waitingList').addEventListener('click', async event => {
     const button = event.target.closest('[data-waiting-remove]');
     if (!button) return;
-    await chrome.runtime.sendMessage({ type: 'WAITING_REMOVE', index: Number(button.dataset.waitingRemove) });
+    const queuedAt = Number(button.dataset.queuedAt) || undefined;
+    const response = await chrome.runtime.sendMessage({ type: 'WAITING_REMOVE', index: Number(button.dataset.waitingRemove), queuedAt })
+        .catch(error => ({ ok: false, error: error.message }));
+    if (!response?.ok) {
+        $('status').textContent = response?.error || 'Could not remove the request';
+        renderWaiting();
+    }
 });
 $('waitingStartBtn').addEventListener('click', async () => {
     const response = await chrome.runtime.sendMessage({ type: 'WAITING_START' });

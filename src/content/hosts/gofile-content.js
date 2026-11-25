@@ -1,4 +1,4 @@
-(function () {
+orbitWhenClaimed(function () {
     const startedAt = Date.now();
     const timer = setInterval(() => {
         const candidates = Array.from(document.querySelectorAll('a[download], a, button'));
@@ -24,4 +24,4 @@
             console.warn('[gofile] Download control was not found');
         }
     }, 500);
-})();
+});

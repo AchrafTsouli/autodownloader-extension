@@ -74,7 +74,8 @@ function detectHost(url) {
         if (hostname === 'wtsrv.xyz' || hostname.endsWith('.wtsrv.xyz')) return 'wtsrv';
         if (hostname.includes('mega4upload')) return 'mega4upload';
         if (hostname.includes('mega.nz')) return 'mega';
-        if (hostname.includes('drive.google')) return 'drive';
+        // Keep in sync with src/injected/anime-content.js (tests compare them).
+        if (hostname.includes('drive.google') || hostname.includes('drive.usercontent.google')) return 'drive';
         if (hostname === 'send.now' || hostname.endsWith('.send.now')) return 'send';
         return hostname; // unknown host: keep visible instead of crashing/hiding it
     } catch (e) {
