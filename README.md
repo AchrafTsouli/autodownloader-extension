@@ -71,6 +71,21 @@ The extension's bundled schedule fallback is ignored after 120 days. To refresh 
 
 The phone installs an update only if it is signed with the same key as the installed app. Release builds read that key from `android/keystore.properties` (not committed), which points to `C:/Users/<you>/.android/anime-orbit-release.keystore`. Keep a copy of that keystore somewhere safe: without it, the next update needs an export, uninstall and import. Debug builds install separately as "Orbit Debug" (`com.animeorbit.app.debug`), so testing never touches the real library.
 
+To build updates on another computer:
+
+1. Get the project (copy the folder or clone it). It also needs Android Studio or the Android SDK, and a JDK.
+2. Copy `anime-orbit-release.keystore` to that computer by USB stick or a private cloud drive, for example into `C:/Users/<name>/.android/`.
+3. Create `android/keystore.properties`:
+
+   ```
+   storeFile=C:/Users/<name>/.android/anime-orbit-release.keystore
+   storePassword=android
+   keyAlias=androiddebugkey
+   keyPassword=android
+   ```
+
+If the build prints "keystore.properties not found", step 3 is missing and the phone will refuse that update.
+
 ## Moving the library between the extension and the phone
 
 - Extension → phone: export a backup in the extension's Settings, then Import it in the app (Settings › Backup).
