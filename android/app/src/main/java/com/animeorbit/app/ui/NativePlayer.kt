@@ -7,6 +7,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -46,7 +52,8 @@ fun NativeVideo(
     startAt: Long, quality: String, sourceLabel: String,
     onProgress: (Long, Long) -> Unit, onEnded: () -> Unit, onError: (String) -> Unit,
     dataSource: DataSource.Factory? = null,
-    overlay: @Composable (Boolean) -> Unit
+    /** The top bar, shown while the controls are; it places the given actions (lock, options) in its row. */
+    overlay: @Composable (visible: Boolean, actions: @Composable RowScope.() -> Unit) -> Unit
 ) {
     val settings by rememberLibrary(app) { it.settings }
     val progressCallback by rememberUpdatedState(onProgress)
@@ -175,6 +182,9 @@ fun NativeVideo(
             this.player = player; playerView = this
             setShowNextButton(false); setShowPreviousButton(false)
             setShowSubtitleButton(true)
+            // Speed, tracks and quality live in the app's own Playback options (top bar), so the
+            // player's duplicate settings gear is hidden.
+            findViewById<android.view.View>(androidx.media3.ui.R.id.exo_settings)?.visibility = android.view.View.GONE
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == android.view.View.VISIBLE })
             attachPlayerGestures(this, player, activity, { locked }, { app.library.value.settings.seekSeconds }) { feedback = it }
         } }, update = { view ->
@@ -190,23 +200,26 @@ fun NativeVideo(
         }, modifier = Modifier.fillMaxSize())
         if (!activity.inPip) {
             if (!locked) {
-                overlay(controls)
-                if (controls) Row(Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(start = 12.dp, bottom = 76.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { locked = true; playerView?.hideController() }) { Text(tr(app, "Lock", "قفل")) }
-                    FilledTonalButton(onClick = { options = true }) { Text(tr(app, "Playback", "التشغيل")) }
+                overlay(controls) {
+                    BarIcon(Icons.Filled.Lock, tr(app, "Lock screen", "قفل الشاشة")) { locked = true; playerView?.hideController() }
+                    BarIcon(Icons.Filled.Tune, tr(app, "Playback options", "خيارات التشغيل")) { options = true }
                 }
-                if (controls && settings.skipSeconds > 0) FilledTonalButton(onClick = {
+                // Small chips kept above the player's seek bar instead of on it.
+                if (controls && settings.skipSeconds > 0) SkipChip(Icons.Filled.FastForward, "${settings.skipSeconds}s",
+                    Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 16.dp, bottom = 112.dp)) {
                     val duration = player.duration
                     if (duration > 0) player.seekTo((player.currentPosition + settings.skipSeconds * 1000L).coerceAtMost(duration))
-                }, modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 12.dp, bottom = 76.dp)) { Text("+${settings.skipSeconds}s") }
-                if (controls && showOutro) TextButton(onClick = { player.seekTo(player.duration.coerceAtLeast(0)); feedback = tr(app, "Skipped ending", "تم تخطي النهاية") },
-                    modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding()) { Text(tr(app, "Skip last 90s", "تخطي آخر 90 ثانية")) }
-                if (controls) Text(status, color = Color.White, style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(top = 62.dp, start = 12.dp).background(Color(0x99000000)))
+                }
+                if (controls && showOutro) SkipChip(Icons.Filled.SkipNext, tr(app, "Skip ending", "تخطي النهاية"),
+                    Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 16.dp, bottom = 160.dp)) {
+                    player.seekTo(player.duration.coerceAtLeast(0)); feedback = tr(app, "Skipped ending", "تم تخطي النهاية")
+                }
             } else {
                 // This layer consumes touches over the native view, including its child controls.
                 Box(Modifier.fillMaxSize().background(Color.Transparent).playerTouchBlock())
-                FilledTonalButton(onClick = { locked = false; playerView?.showController() }, modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(16.dp)) { Text(tr(app, "Unlock", "فتح القفل")) }
+                SkipChip(Icons.Filled.LockOpen, tr(app, "Unlock", "فتح القفل"), Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(16.dp)) {
+                    locked = false; playerView?.showController()
+                }
             }
             if (buffering && !locked) Column(Modifier.align(Alignment.Center).background(Color(0xB3000000)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(); Text(tr(app, "Buffering…", "جارٍ التخزين المؤقت…"), color = Color.White)
@@ -243,6 +256,18 @@ fun NativeVideo(
             Text(tr(app, "Burned-in subtitles cannot be changed. External subtitles apply to this playback session.", "لا يمكن تعديل الترجمة المدمجة في الصورة. الترجمة الخارجية تخص جلسة التشغيل الحالية."), style = MaterialTheme.typography.bodySmall)
             Text(status, style = MaterialTheme.typography.bodySmall)
         } }, confirmButton = { TextButton(onClick = { options = false }) { Text(tr(app, "Done", "تم")) } })
+}
+
+/** A compact translucent pill (icon + short label) for skip and unlock actions over the video. */
+@Composable
+private fun SkipChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = androidx.compose.foundation.shape.RoundedCornerShape(50), color = Color(0x99000000),
+        contentColor = Color.White, modifier = modifier) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(label, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge)
+        }
+    }
 }
 
 @Composable

@@ -2,7 +2,21 @@ package com.animeorbit.app.ui
 import android.content.pm.ActivityInfo
 import android.webkit.*
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -177,17 +191,35 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                         onError = { reason -> if (record != null) { app.library.editDownload(record.id) { it.copy(state = "missing", error = reason) }; preferNetwork = true; mode = PlayMode.Failed(if (offlineOnly)
                             tr(app, "Saved media is incomplete or missing. Download this episode again.", "الملف المحفوظ غير مكتمل أو غير موجود. أعد تحميل الحلقة.")
                             else tr(app, "Saved media is unavailable. Retry to stream online.", "الملف المحفوظ غير متاح. أعد المحاولة للبث عبر الإنترنت.")) } else recover(reason, native?.server) },
-                        overlay = { visible -> if (visible) PlayerBar(app, title, onBack = { navigator.back() }, onEpisodes = if (ref.isMovie) null else ({ episodeSheet = true }),
-                            onSources = { sourceSheet = true }, onNext = next?.let { { nextEpisode() } }) }
+                        overlay = { visible, actions -> if (visible) PlayerBar(app, title, onBack = { navigator.back() }, onEpisodes = if (ref.isMovie) null else ({ episodeSheet = true }),
+                            onSources = { sourceSheet = true }, onNext = next?.let { { nextEpisode() } }, extra = actions) }
                     )
                 } else Text(tr(app, "File unavailable", "الملف غير متاح"), color = Color.White)
             }
             is PlayMode.Web -> {
-                WebVideo(current.token, current.sandbox)
-                PlayerBar(app, title, { navigator.back() }, if (ref.isMovie) null else ({ episodeSheet = true }), { sourceSheet = true }, next?.let { { nextEpisode() } })
-                Row(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().background(Color(0xCC000000))) {
-                    TextButton(onClick = { app.library.setWatchedThrough(ref) }) { Text(tr(app, "Mark watched", "تمت المشاهدة")) }
-                    TextButton(onClick = { recover("Embedded source did not play", current.server) }) { Text(tr(app, "Try another source", "تجربة سيرفر آخر")) }
+                // Touches go to the provider's player; this only watches them (Initial pass, nothing consumed)
+                // to bring the bar back together with the provider's own controls.
+                var barVisible by remember(current.token) { mutableStateOf(true) }
+                var touches by remember(current.token) { mutableIntStateOf(0) }
+                LaunchedEffect(touches, barVisible) { if (barVisible) { delay(4_000); barVisible = false } }
+                Box(Modifier.fillMaxSize().pointerInput(current.token) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.any { it.changedToDown() }) { barVisible = true; touches++ }
+                        }
+                    }
+                }) {
+                    WebVideo(current.token, current.sandbox)
+                    AnimatedVisibility(barVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+                        PlayerBar(app, title, { navigator.back() }, if (ref.isMovie) null else ({ episodeSheet = true }), { sourceSheet = true }, next?.let { { nextEpisode() } }) {
+                            BarIcon(Icons.Filled.CheckCircle, tr(app, "Mark watched", "تمت المشاهدة")) {
+                                app.library.setWatchedThrough(ref)
+                                android.widget.Toast.makeText(activity, tr(app, "Marked watched", "تم تحديدها كمشاهدة"), android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                            BarIcon(Icons.Filled.SwapHoriz, tr(app, "Try another source", "تجربة سيرفر آخر")) { recover("Embedded source did not play", current.server) }
+                        }
+                    }
                 }
             }
         }
@@ -212,15 +244,30 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
     }, confirmButton = { TextButton(onClick = { sourceSheet = false; failed.clear(); preferNetwork = true; scope.launch { load(fresh = true) } }) { Text(tr(app, "Apply / refresh", "تطبيق / تحديث")) } })
 }
 
+/**
+ * The player's top bar: icons instead of words so it stays thin over the
+ * video, on a fade rather than a solid band. [extra] adds screen-specific
+ * actions (lock and playback options, or the embedded player's actions).
+ */
 @Composable
-private fun PlayerBar(app: OrbitApp, title: String, onBack: () -> Unit, onEpisodes: (() -> Unit)?, onSources: () -> Unit, onNext: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth().background(Color(0xAA000000)).safeDrawingPadding().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onBack) { Text(uiText("Back"), color = Color.White) }
-        Text(title, Modifier.weight(1f), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        onEpisodes?.let { TextButton(onClick = it) { Text(tr(app, "Episodes", "الحلقات")) } }
-        TextButton(onClick = onSources) { Text(tr(app, "Sources", "السيرفرات")) }
-        onNext?.let { TextButton(onClick = it) { Text(tr(app, "Next", "التالي")) } }
+private fun PlayerBar(app: OrbitApp, title: String, onBack: () -> Unit, onEpisodes: (() -> Unit)?, onSources: () -> Unit, onNext: (() -> Unit)?,
+                      extra: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
+        .safeDrawingPadding().padding(start = 4.dp, end = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        BarIcon(Icons.AutoMirrored.Filled.ArrowBack, uiText("Back"), onBack)
+        Text(title, Modifier.weight(1f).padding(start = 4.dp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium)
+        extra()
+        onEpisodes?.let { BarIcon(Icons.AutoMirrored.Filled.List, tr(app, "Episodes", "الحلقات"), it) }
+        BarIcon(Icons.Filled.Dns, tr(app, "Quality and sources", "الجودة والسيرفرات"), onSources)
+        onNext?.let { BarIcon(Icons.Filled.SkipNext, tr(app, "Next episode", "الحلقة التالية"), it) }
     }
+}
+
+/** One white icon button of the player bar; [label] is read by TalkBack. */
+@Composable
+fun BarIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick) { Icon(icon, contentDescription = label, tint = Color.White) }
 }
 
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
@@ -272,6 +319,8 @@ private fun WebVideo(token: String, sandbox: Any?) {
         factory = { context ->
             WebView(context).apply {
                 configureWebView(this, autoplay = true)
+                // The provider's video cannot tell the app it is playing, so keep the screen on while it is shown.
+                keepScreenOn = true
                 webViewClient = object : WebViewClient() {
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                         if (AdBlock.isBlocked(request.url)) AdBlock.emptyResponse() else null

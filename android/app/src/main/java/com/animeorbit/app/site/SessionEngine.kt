@@ -151,13 +151,18 @@ class SessionEngine(context: Context) {
         withTimeout(45_000) { pageReady.await() }
     }
 
-    /** 404 or 419 means the page's session expired: reload once and retry, like the site's player. */
+    /**
+     * 404 or 419 means the page's session expired; 0 means the request never
+     * got through, typically because the page was loaded while offline and is
+     * now an error page. Either way: reload the page once and retry, like the
+     * site's player does.
+     */
     private suspend fun request(path: String, method: String): SiteResponse {
         // Also covers a changed site address: a page on the old address is reopened on the new one.
         if (currentPage?.let(Site::isSite) != true) openPage("${Site.ORIGIN}/")
         withTimeout(45_000) { pageReady.await() }
         var response = webView.siteFetch(slot, path, method)
-        if (response.status == 404 || response.status == 419) {
+        if (response.status == 0 || response.status == 404 || response.status == 419) {
             Log.d(TAG, "$method $path -> ${response.status}, reloading the session page")
             val page = currentPage?.takeIf(Site::isSite) ?: "${Site.ORIGIN}/"
             currentPage = null
