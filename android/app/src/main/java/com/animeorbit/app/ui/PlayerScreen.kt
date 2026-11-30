@@ -37,7 +37,9 @@ import com.animeorbit.app.MainActivity
 import com.animeorbit.app.OrbitApp
 import com.animeorbit.app.data.DownloadRecord
 import com.animeorbit.app.download.StreamStore
+import com.animeorbit.app.player.NativeServers
 import com.animeorbit.app.player.PlaybackPolicy
+import com.animeorbit.app.player.SleepTimer
 import com.animeorbit.app.site.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -110,12 +112,20 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
     }
     fun nextEpisode() { next?.let { go(it) } }
     suspend fun local(): DownloadRecord? = withContext(Dispatchers.IO) { app.downloads.completed(ref.key) }
-    suspend fun select(source: SiteSource): Boolean {
+    /** Remembers whether [label] handed the app a playable stream (see player/NativeServers.kt). */
+    fun learn(label: String, worked: Boolean) = app.library.settings { it.copy(nativeScores = NativeServers.record(it.nativeScores, label, worked)) }
+    /** Tries [source] in the app's own player; untested servers get a shorter wait. */
+    suspend fun playNative(source: SiteSource): Boolean {
+        val confirmed = NativeServers.confirmed(source.label, app.library.value.settings)
+        mode = PlayMode.Loading("${source.label} ${source.quality}" + if (confirmed) "…" else tr(app, " · testing native playback…", " · تجربة التشغيل الأصلي…"))
+        val stream = attempt { activity.engine.resolveStream(source.token, if (confirmed) 15_000 else 12_000) }
+        learn(source.label, stream != null)
+        if (stream != null) { mode = PlayMode.Native(stream, source); return true }
+        return false
+    }
+    suspend fun select(source: SiteSource, tryNative: Boolean = true): Boolean {
+        if (tryNative && NativeServers.worthTrying(source.label, app.library.value.settings) && playNative(source)) return true
         mode = PlayMode.Loading("${tr(app, "Opening", "جارٍ فتح")} ${source.label} ${source.quality}…")
-        if (source.label in SessionEngine.NATIVE_SERVERS) {
-            val stream = attempt { activity.engine.resolveStream(source.token, 15_000) }
-            if (stream != null) { mode = PlayMode.Native(stream, source); return true }
-        }
         val sandbox = try { activity.engine.prepareStream(source.token) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { return false }
         mode = PlayMode.Web(source.token, sandbox, source)
         return true
@@ -132,14 +142,14 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                 if (all == null) { mode = PlayMode.Failed(tr(app, "Could not load sources. Check your connection and retry.", "تعذر تحميل السيرفرات. تحقق من الاتصال وأعد المحاولة.")); return }
                 servers = all.filter { it.kind == "players" }
             }
-            val ordered = PlaybackPolicy.ordered(servers, app.library.value.settings).filter { it.token !in failed }
-            for (source in ordered.filter { it.label in SessionEngine.NATIVE_SERVERS }) {
-                mode = PlayMode.Loading("${source.label} ${source.quality}…")
-                val stream = attempt { activity.engine.resolveStream(source.token, 15_000) }
-                if (stream != null) { mode = PlayMode.Native(stream, source); return }
-                failed += source.token
-            }
-            for (source in ordered.filter { it.label !in SessionEngine.NATIVE_SERVERS }) if (select(source)) return else failed.add(source.token)
+            val now = app.library.value.settings
+            val ordered = PlaybackPolicy.ordered(servers, now).filter { it.token !in failed }
+            // Native first: servers known to work, then at most one untested server per load (learning
+            // stays cheap), then every source in the provider's embedded player.
+            val native = ordered.filter { NativeServers.confirmed(it.label, now) } +
+                ordered.filter { !NativeServers.confirmed(it.label, now) && NativeServers.worthTrying(it.label, now) }.take(1)
+            for (source in native) if (playNative(source)) return
+            for (source in ordered) if (select(source, tryNative = false)) return else failed.add(source.token)
             if (!refreshUsed && servers.isNotEmpty()) {
                 refreshUsed = true; failed.clear(); switching = false; load(fresh = true); return
             }
@@ -148,6 +158,7 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
     }
     fun recover(reason: String, source: SiteSource?) {
         if (switching) return
+        if (source != null && mode is PlayMode.Native) learn(source.label, false)
         lastFailure = reason; source?.let { failed += it.token }
         scope.launch { load() }
     }
@@ -156,8 +167,16 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
         launch { if (!ref.isMovie && !offlineOnly) attempt { app.pages.episodeList(ref.slug) }?.let { episodes = it } }
         load(fresh = true)
     }
+    // Sleep timer by the clock. The embedded player cannot be paused from the app, so it is closed instead.
+    LaunchedEffect(SleepTimer.endsAt) {
+        val at = SleepTimer.endsAt ?: return@LaunchedEffect
+        delay((at - System.currentTimeMillis()).coerceAtLeast(0))
+        SleepTimer.fire()
+        if (mode is PlayMode.Web) navigator.back()
+    }
     LaunchedEffect(countdown) { countdown?.let { if (it <= 0) nextEpisode() else { delay(1_000); countdown = it - 1 } } }
-    val title = route.title + (ref.number?.let { " · E$it" } ?: "")
+    val title = route.title + (ref.number?.let { n -> " · E$n" + (episodes.takeIf { it.size > 1 && n in it }?.let { "/${it.last()}" } ?: "") } ?: "")
+    var sleepSheet by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (val current = mode) {
             is PlayMode.Loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -187,12 +206,18 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                         sourceLabel = native?.server?.label ?: tr(app, "Offline", "بدون إنترنت"),
                         dataSource = remember(record?.id) { record?.takeIf { it.isStream }?.let { StreamStore.dataSource(activity, it, app.userAgent, offline = true) } },
                         onProgress = { pos, dur -> app.library.saveProgress(ref, route.title, route.poster, pos, dur) },
-                        onEnded = { app.library.setWatchedThrough(ref); if (app.library.value.settings.autoNext && next != null) countdown = app.library.value.settings.nextCountdown },
+                        // A server still being learned might hand over a short advert instead of the episode.
+                        minDurationMs = if (native != null && !ref.isMovie && native.server.label.lowercase() !in NativeServers.KNOWN) 75_000 else 0,
+                        onEnded = {
+                            app.library.setWatchedThrough(ref)
+                            if (SleepTimer.endOfEpisode) SleepTimer.fire()
+                            else if (app.library.value.settings.autoNext && next != null) countdown = app.library.value.settings.nextCountdown
+                        },
                         onError = { reason -> if (record != null) { app.library.editDownload(record.id) { it.copy(state = "missing", error = reason) }; preferNetwork = true; mode = PlayMode.Failed(if (offlineOnly)
                             tr(app, "Saved media is incomplete or missing. Download this episode again.", "الملف المحفوظ غير مكتمل أو غير موجود. أعد تحميل الحلقة.")
                             else tr(app, "Saved media is unavailable. Retry to stream online.", "الملف المحفوظ غير متاح. أعد المحاولة للبث عبر الإنترنت.")) } else recover(reason, native?.server) },
                         overlay = { visible, actions -> if (visible) PlayerBar(app, title, onBack = { navigator.back() }, onEpisodes = if (ref.isMovie) null else ({ episodeSheet = true }),
-                            onSources = { sourceSheet = true }, onNext = next?.let { { nextEpisode() } }, extra = actions) }
+                            onSources = { sourceSheet = true }, onNext = next?.let { { nextEpisode() } }) { actions(); SleepIcon(app) { sleepSheet = true } } }
                     )
                 } else Text(tr(app, "File unavailable", "الملف غير متاح"), color = Color.White)
             }
@@ -201,6 +226,11 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                 // to bring the bar back together with the provider's own controls.
                 var barVisible by remember(current.token) { mutableStateOf(true) }
                 var touches by remember(current.token) { mutableIntStateOf(0) }
+                // Leaving the app shrinks the provider's player into picture-in-picture too.
+                DisposableEffect(current.token) {
+                    activity.pipAllowed = true; activity.refreshPip()
+                    onDispose { activity.pipAllowed = false; activity.refreshPip() }
+                }
                 LaunchedEffect(touches, barVisible) { if (barVisible) { delay(4_000); barVisible = false } }
                 Box(Modifier.fillMaxSize().pointerInput(current.token) {
                     awaitPointerEventScope {
@@ -211,37 +241,29 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                     }
                 }) {
                     WebVideo(current.token, current.sandbox)
-                    AnimatedVisibility(barVisible, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
+                    AnimatedVisibility(barVisible && !activity.inPip, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
                         PlayerBar(app, title, { navigator.back() }, if (ref.isMovie) null else ({ episodeSheet = true }), { sourceSheet = true }, next?.let { { nextEpisode() } }) {
                             BarIcon(Icons.Filled.CheckCircle, tr(app, "Mark watched", "تمت المشاهدة")) {
                                 app.library.setWatchedThrough(ref)
                                 android.widget.Toast.makeText(activity, tr(app, "Marked watched", "تم تحديدها كمشاهدة"), android.widget.Toast.LENGTH_SHORT).show()
                             }
                             BarIcon(Icons.Filled.SwapHoriz, tr(app, "Try another source", "تجربة سيرفر آخر")) { recover("Embedded source did not play", current.server) }
+                            SleepIcon(app) { sleepSheet = true }
                         }
                     }
                 }
             }
         }
-        countdown?.let { seconds -> if (!activity.inPip) Column(Modifier.align(Alignment.Center).background(Color(0xE6000000)).padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(tr(app, "Next episode in $seconds", "الحلقة التالية خلال $seconds"), color = Color.White)
-            Row { TextButton(onClick = { countdown = null }) { Text(tr(app, "Cancel", "إلغاء")) }; TextButton(onClick = { nextEpisode() }) { Text(tr(app, "Play now", "شغّل الآن")) } }
-        } }
+        countdown?.let { seconds -> if (!activity.inPip && next != null) UpNextCard(app, route.poster, route.title, next, seconds,
+            settings.nextCountdown, Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(24.dp),
+            onPlay = { nextEpisode() }, onCancel = { countdown = null }) }
     }
     if (episodeSheet) EpisodePicker(app, episodes, ref, { episodeSheet = false }, { episodeSheet = false; go(it) })
-    if (sourceSheet) AlertDialog(onDismissRequest = { sourceSheet = false }, title = { Text(tr(app, "Quality and sources", "الجودة والسيرفرات")) }, text = {
-        Column(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ChoiceRow(listOf("Auto", "4K", "FHD", "HD", "SD"), settings.quality, { it }) { q -> app.library.settings { it.copy(quality = q) } }
-            Row(verticalAlignment = Alignment.CenterVertically) { Text(tr(app, "Never exceed selected quality", "عدم تجاوز الجودة المختارة"), Modifier.weight(1f)); Switch(settings.qualityCeiling, { value -> app.library.settings { it.copy(qualityCeiling = value) } }) }
-            Row(verticalAlignment = Alignment.CenterVertically) { Text(tr(app, "Prefer dubbed", "تفضيل المدبلج"), Modifier.weight(1f)); Switch(settings.preferDub, { value -> app.library.settings { it.copy(preferDub = value) } }) }
-            Text(tr(app, "Native: resume, gestures, subtitles. Embedded: provider controls; mark watched manually.", "المشغل الأصلي: استئناف وإيماءات وترجمة. المضمن: تحكم المزود وتحديد المشاهدة يدوياً."), style = MaterialTheme.typography.bodySmall)
-            LazyColumn { items(PlaybackPolicy.ordered(servers, settings), key = { it.token }) { source ->
-                TextButton(enabled = !switching, onClick = { sourceSheet = false; failed.remove(source.token); scope.launch { switching = true; try { if (!select(source)) mode = PlayMode.Failed("Source unavailable") } finally { switching = false } } }) {
-                    Text("${source.label} · ${source.quality} · ${source.version}/${source.lang}" + if (source.label in SessionEngine.NATIVE_SERVERS) " · Native" else " · Web")
-                }
-            } }
-        }
-    }, confirmButton = { TextButton(onClick = { sourceSheet = false; failed.clear(); preferNetwork = true; scope.launch { load(fresh = true) } }) { Text(tr(app, "Apply / refresh", "تطبيق / تحديث")) } })
+    if (sourceSheet) SourcesSheet(app, settings, PlaybackPolicy.ordered(servers, settings), (mode as? PlayMode.Native)?.server ?: (mode as? PlayMode.Web)?.server,
+        enabled = !switching, dismiss = { sourceSheet = false },
+        pick = { source -> sourceSheet = false; failed.remove(source.token); scope.launch { switching = true; try { if (!select(source)) mode = PlayMode.Failed("Source unavailable") } finally { switching = false } } },
+        refresh = { sourceSheet = false; failed.clear(); preferNetwork = true; scope.launch { load(fresh = true) } })
+    if (sleepSheet) SleepSheet(app, endOfEpisodeAvailable = mode !is PlayMode.Web) { sleepSheet = false }
 }
 
 /**

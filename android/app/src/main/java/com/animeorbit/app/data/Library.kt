@@ -112,7 +112,9 @@ data class Settings(
     val subtitleDelayMs: Long = 0,
     val language: String = "en",
     /** WitAnime's address; change it in Settings > Site if the site moves again. */
-    val siteOrigin: String = com.animeorbit.app.site.Site.DEFAULT_ORIGIN
+    val siteOrigin: String = com.animeorbit.app.site.Site.DEFAULT_ORIGIN,
+    /** Learned per streaming server: > 0 plays natively, -2 never does (see player/NativeServers.kt). */
+    val nativeScores: Map<String, Int> = emptyMap()
 )
 
 @Serializable

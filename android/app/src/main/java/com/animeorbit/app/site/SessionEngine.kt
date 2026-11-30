@@ -21,7 +21,7 @@ import org.json.JSONObject
 /** A video stream found in a host player, with the headers it was requested with. */
 data class CapturedStream(val url: String, val headers: Map<String, String>, val frameUrl: String?) {
     /** Tested: hosts disguise HLS playlists (e.g. `master.txt`), so anything but .mp4 is HLS. */
-    val isHls get() = !Regex("""\.mp4(\?|$)""", RegexOption.IGNORE_CASE).containsMatchIn(url)
+    val isHls get() = !Regex("""\.mp4(\?|$)|/videoplayback\?""", RegexOption.IGNORE_CASE).containsMatchIn(url)
 
     /** Headers ExoPlayer must send so the host accepts the request. */
     fun playbackHeaders(): Map<String, String> {
@@ -177,20 +177,24 @@ class SessionEngine(context: Context) {
         private const val TAG = "AnimeOrbit"
         val TOKEN = Regex("^[a-f0-9]{64}$")
 
-        /** Servers whose player exposes an .m3u8/.mp4 (tested: hgcloud), so ExoPlayer can play or save it. */
-        val NATIVE_SERVERS = setOf("hgcloud")
-        private val STREAM = Regex("""\.(m3u8|mp4)(\?|$)|/master\.txt(\?|$)""", RegexOption.IGNORE_CASE)
+        /** Playlists, MP4 files, and Google's progressive `videoplayback` addresses (Drive). */
+        private val STREAM = Regex("""\.(m3u8|mp4)(\?|$)|/master\.txt(\?|$)|/videoplayback\?""", RegexOption.IGNORE_CASE)
 
         /**
          * Runs at document start in every frame of the engine. In a host
          * player's frame (never the WitAnime page itself) it presses play,
          * muted, for up to 20 s, because some players (hgcloud on movies,
-         * tested) request their playlist only once playing.
+         * tested) request their playlist only once playing. Players that only
+         * build their video after a click (Google Drive) get their visible
+         * play button clicked a few times.
          */
         private const val PRESS_PLAY = """
             (function(){if(window.top===window)return;var n=0;var t=setInterval(function(){n++;
             try{if(window.jwplayer){var p=window.jwplayer();if(p&&p.getState&&p.getState()!=='playing'){p.setMute(true);p.play();}}
-            var v=document.querySelector('video');if(v&&v.paused){v.muted=true;var r=v.play();if(r&&r.catch)r.catch(function(){});}}catch(e){}
+            var v=document.querySelector('video');if(v&&v.paused){v.muted=true;var r=v.play();if(r&&r.catch)r.catch(function(){});}
+            if(!(v&&!v.paused)&&(n===3||n===8||n===16)){var b=[].slice.call(document.querySelectorAll('button,[role=button],div,span,a')).filter(function(e){
+              var s=((e.getAttribute('aria-label')||'')+' '+(e.title||'')+' '+(typeof e.className==='string'?e.className:'')).toLowerCase();
+              return e.offsetParent!==null&&/(^|[\s_-])(play|big-play|play-button|playbutton)([\s_-]|$)|تشغيل/.test(s);});if(b[0])b[0].click();}}catch(e){}
             if(n>40)clearInterval(t);},500);})();
         """
         private const val DEFAULT_SANDBOX = "allow-scripts allow-same-origin allow-presentation allow-forms allow-orientation-lock"

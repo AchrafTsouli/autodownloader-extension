@@ -58,7 +58,7 @@ object AutoDownloads {
         val settings = app.library.value.settings
         val ref = EpisodeRef(item.slug, item.number)
         if (!settings.autoDownload || !networkAllows(app, settings.autoDownloadWifiOnly)) return false
-        val servers = com.animeorbit.app.player.PlaybackPolicy.ordered(engine.sources(ref).filter { it.kind == "players" && it.label in SessionEngine.NATIVE_SERVERS }, settings)
+        val servers = com.animeorbit.app.player.PlaybackPolicy.ordered(engine.sources(ref).filter { it.kind == "players" && com.animeorbit.app.player.NativeServers.confirmed(it.label, settings) }, settings)
         for (server in servers) {
             val stream = engine.resolveStream(server.token, 25_000) ?: continue
             app.downloads.enqueueStream(DownloadJob(ref, item.title, item.poster, automatic = true), stream, server.quality, server.label)

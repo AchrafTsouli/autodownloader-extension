@@ -8,7 +8,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.SkipNext
@@ -52,6 +56,8 @@ fun NativeVideo(
     startAt: Long, quality: String, sourceLabel: String,
     onProgress: (Long, Long) -> Unit, onEnded: () -> Unit, onError: (String) -> Unit,
     dataSource: DataSource.Factory? = null,
+    /** When > 0, a stream shorter than this is treated as a failure (an advert captured instead of the episode). */
+    minDurationMs: Long = 0,
     /** The top bar, shown while the controls are; it places the given actions (lock, options) in its row. */
     overlay: @Composable (visible: Boolean, actions: @Composable RowScope.() -> Unit) -> Unit
 ) {
@@ -73,6 +79,10 @@ fun NativeVideo(
     var showOutro by remember { mutableStateOf(false) }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var tracksVersion by remember { mutableIntStateOf(0) }
+    /** Brightness or volume being changed by a swipe: kind ("brightness"/"volume") and 0..1. */
+    var level by remember { mutableStateOf<Pair<String, Float>?>(null) }
+    /** "Resumed at 12:30 · Start over", for a few seconds after opening a half-watched episode. */
+    var resumeChip by remember(item) { mutableStateOf(startAt > 10_000) }
     val player = remember(item) {
         val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(StreamStore.httpClient)
             .setUserAgent(app.userAgent).setDefaultRequestProperties(headers)
@@ -122,12 +132,22 @@ fun NativeVideo(
     LaunchedEffect(player, settings.enhance) { player.setVideoEffects(Enhance.effects(settings.enhance)) }
     LaunchedEffect(settings.subtitleDelayMs) { delayUs.set(settings.subtitleDelayMs * 1000); player.seekTo(player.currentPosition) }
     LaunchedEffect(feedback) { if (feedback != null) { delay(900); feedback = null } }
+    LaunchedEffect(level) { if (level != null) { delay(900); level = null } }
+    LaunchedEffect(resumeChip) { if (resumeChip) { delay(8_000); resumeChip = false } }
+    // Sleep timer: the clock runs in PlayerScreen; every native player pauses when it fires.
+    val sleepFired = com.animeorbit.app.player.SleepTimer.fired
+    LaunchedEffect(sleepFired) { if (sleepFired > 0 && player.isPlaying) { player.pause(); feedback = tr(app, "Sleep timer: paused", "مؤقت النوم: تم الإيقاف") } }
     BackHandler(locked) { locked = false }
     DisposableEffect(player, lifecycle) {
         com.animeorbit.app.player.PlaybackLoad.enter()
         val listener = object : Player.Listener {
+            var checkedLength = false
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY && !checkedLength && minDurationMs > 0 && player.duration != C.TIME_UNSET) {
+                    checkedLength = true
+                    if (player.duration < minDurationMs) { player.pause(); errorCallback("Stream too short (${player.duration / 1000}s): probably an advert"); return }
+                }
                 if (state == Player.STATE_ENDED) {
                     progressCallback(player.duration, player.duration); endedCallback()
                 }
@@ -186,7 +206,7 @@ fun NativeVideo(
             // player's duplicate settings gear is hidden.
             findViewById<android.view.View>(androidx.media3.ui.R.id.exo_settings)?.visibility = android.view.View.GONE
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == android.view.View.VISIBLE })
-            attachPlayerGestures(this, player, activity, { locked }, { app.library.value.settings.seekSeconds }) { feedback = it }
+            attachPlayerGestures(this, player, activity, { locked }, { app.library.value.settings.seekSeconds }, { kind, value -> level = kind to value }) { feedback = it }
         } }, update = { view ->
             view.keepScreenOn = player.playWhenReady
             view.useController = !locked && !activity.inPip
@@ -205,12 +225,12 @@ fun NativeVideo(
                     BarIcon(Icons.Filled.Tune, tr(app, "Playback options", "خيارات التشغيل")) { options = true }
                 }
                 // Small chips kept above the player's seek bar instead of on it.
-                if (controls && settings.skipSeconds > 0) SkipChip(Icons.Filled.FastForward, "${settings.skipSeconds}s",
+                if (controls && level == null && settings.skipSeconds > 0) SkipChip(Icons.Filled.FastForward, "${settings.skipSeconds}s",
                     Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 16.dp, bottom = 112.dp)) {
                     val duration = player.duration
                     if (duration > 0) player.seekTo((player.currentPosition + settings.skipSeconds * 1000L).coerceAtMost(duration))
                 }
-                if (controls && showOutro) SkipChip(Icons.Filled.SkipNext, tr(app, "Skip ending", "تخطي النهاية"),
+                if (controls && level == null && showOutro) SkipChip(Icons.Filled.SkipNext, tr(app, "Skip ending", "تخطي النهاية"),
                     Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(end = 16.dp, bottom = 160.dp)) {
                     player.seekTo(player.duration.coerceAtLeast(0)); feedback = tr(app, "Skipped ending", "تم تخطي النهاية")
                 }
@@ -224,7 +244,10 @@ fun NativeVideo(
             if (buffering && !locked) Column(Modifier.align(Alignment.Center).background(Color(0xB3000000)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(); Text(tr(app, "Buffering…", "جارٍ التخزين المؤقت…"), color = Color.White)
             }
-            feedback?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color(0xB3000000)).padding(14.dp)) }
+            feedback?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color(0xB3000000), androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(14.dp)) }
+            level?.let { (kind, value) -> LevelBar(kind, value, Modifier.align(if (kind == "brightness") Alignment.CenterStart else Alignment.CenterEnd).safeDrawingPadding().padding(horizontal = 32.dp)) }
+            if (resumeChip && !locked) SkipChip(Icons.Filled.Replay, tr(app, "Resumed at ${formatTime(startAt)} · Start over", "استئناف من ${formatTime(startAt)} · من البداية"),
+                Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(start = 16.dp, bottom = 112.dp)) { player.seekTo(0); resumeChip = false }
         }
     }
     if (options) AlertDialog(onDismissRequest = { options = false }, title = { Text(tr(app, "Playback", "التشغيل")) },
@@ -256,6 +279,24 @@ fun NativeVideo(
             Text(tr(app, "Burned-in subtitles cannot be changed. External subtitles apply to this playback session.", "لا يمكن تعديل الترجمة المدمجة في الصورة. الترجمة الخارجية تخص جلسة التشغيل الحالية."), style = MaterialTheme.typography.bodySmall)
             Text(status, style = MaterialTheme.typography.bodySmall)
         } }, confirmButton = { TextButton(onClick = { options = false }) { Text(tr(app, "Done", "تم")) } })
+}
+
+/** Vertical level bar shown while swiping brightness (left) or volume (right). */
+@Composable
+private fun LevelBar(kind: String, value: Float, modifier: Modifier) {
+    Column(modifier.background(Color(0x99000000), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(vertical = 14.dp, horizontal = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(width = 6.dp, height = 140.dp).background(Color(0x40FFFFFF), androidx.compose.foundation.shape.RoundedCornerShape(50)), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(value.coerceIn(0f, 1f)).background(Color.White, androidx.compose.foundation.shape.RoundedCornerShape(50)))
+        }
+        Icon(if (kind == "brightness") Icons.Filled.LightMode else if (value <= 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+            contentDescription = null, tint = Color.White, modifier = Modifier.padding(top = 10.dp).size(20.dp))
+    }
+}
+
+private fun formatTime(ms: Long): String {
+    val total = (ms / 1000).coerceAtLeast(0)
+    return if (total >= 3600) "%d:%02d:%02d".format(total / 3600, total / 60 % 60, total % 60) else "%d:%02d".format(total / 60, total % 60)
 }
 
 /** A compact translucent pill (icon + short label) for skip and unlock actions over the video. */
@@ -298,10 +339,11 @@ private fun Modifier.playerTouchBlock(): Modifier = pointerInput(Unit) {
 
 @android.annotation.SuppressLint("ClickableViewAccessibility")
 private fun attachPlayerGestures(view: PlayerView, player: ExoPlayer, activity: MainActivity, locked: () -> Boolean,
-                                 seekSeconds: () -> Int, show: (String) -> Unit) {
+                                 seekSeconds: () -> Int, level: (String, Float) -> Unit, show: (String) -> Unit) {
     val audio = activity.getSystemService(android.media.AudioManager::class.java)
     val maxVolume = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     var dragging = false; var doubleTap = false; var boosting = false; var speed = 1f
+    var seeking = false; var seekFrom = 0L; var seekTo = 0L
     var brightness = 0.5f; var volume = 0
     fun stopBoost() { if (boosting) { boosting = false; player.setPlaybackSpeed(speed); show("${speed}×") } }
     val detector = android.view.GestureDetector(activity, object : android.view.GestureDetector.SimpleOnGestureListener() {
@@ -319,8 +361,21 @@ private fun attachPlayerGestures(view: PlayerView, player: ExoPlayer, activity: 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (e1 == null || boosting) return false
             val move = e1.y - e2.y
+            val across = e2.x - e1.x
+            if (!dragging && !seeking) {
+                // Horizontal: seek. A full screen width moves 90 s; nothing happens until the finger lifts.
+                if (kotlin.math.abs(across) >= 40 && kotlin.math.abs(across) > kotlin.math.abs(move) * 1.5f && player.duration > 0) {
+                    seeking = true; seekFrom = player.currentPosition
+                }
+            }
+            if (seeking) {
+                seekTo = (seekFrom + (across / view.width.coerceAtLeast(1) * 90_000).toLong()).coerceIn(0, player.duration.coerceAtLeast(0))
+                val delta = (seekTo - seekFrom) / 1000
+                show("${formatTime(seekTo)}  (${if (delta >= 0) "+" else "−"}${formatTime(kotlin.math.abs(delta) * 1000)})")
+                return true
+            }
             if (!dragging) {
-                if (kotlin.math.abs(move) < 40 || kotlin.math.abs(move) < kotlin.math.abs(e2.x - e1.x)) return false
+                if (kotlin.math.abs(move) < 40 || kotlin.math.abs(move) < kotlin.math.abs(across)) return false
                 dragging = true
                 brightness = activity.window.attributes.screenBrightness.takeIf { it >= 0 } ?: 0.5f
                 volume = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
@@ -328,10 +383,10 @@ private fun attachPlayerGestures(view: PlayerView, player: ExoPlayer, activity: 
             val fraction = move / view.height.coerceAtLeast(1) * 1.4f
             if (e1.x < view.width / 2f) {
                 val value = (brightness + fraction).coerceIn(0.02f, 1f)
-                activity.window.attributes = activity.window.attributes.apply { screenBrightness = value }; show("☀ ${(value * 100).toInt()}%")
+                activity.window.attributes = activity.window.attributes.apply { screenBrightness = value }; level("brightness", value)
             } else {
                 val value = (volume + fraction * maxVolume).toInt().coerceIn(0, maxVolume)
-                audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, value, 0); show("Volume ${value * 100 / maxVolume}%")
+                audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, value, 0); level("volume", value.toFloat() / maxVolume)
             }
             return true
         }
@@ -339,8 +394,9 @@ private fun attachPlayerGestures(view: PlayerView, player: ExoPlayer, activity: 
     view.setOnTouchListener { _, event ->
         if (locked()) return@setOnTouchListener true
         detector.onTouchEvent(event)
-        val consumed = dragging || doubleTap || boosting
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) { stopBoost(); dragging = false; doubleTap = false }
+        val consumed = dragging || doubleTap || boosting || seeking
+        if (event.actionMasked == MotionEvent.ACTION_UP && seeking) player.seekTo(seekTo)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) { stopBoost(); dragging = false; doubleTap = false; seeking = false }
         consumed
     }
 }

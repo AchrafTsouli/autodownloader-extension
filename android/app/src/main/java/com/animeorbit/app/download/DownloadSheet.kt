@@ -202,7 +202,7 @@ private class DownloadPageController {
         if (settings.downloadMethod == "stream") {
             report("Finding the video stream…")
             val players = runCatching { engine.sources(job.ref) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
-                .filter { it.kind == "players" && it.label in SessionEngine.NATIVE_SERVERS }
+                .filter { it.kind == "players" && com.animeorbit.app.player.NativeServers.confirmed(it.label, settings) }
             for (server in com.animeorbit.app.player.PlaybackPolicy.ordered(players, settings)) {
                 val stream = runCatching { engine.resolveStream(server.token, 20_000) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull() ?: continue
                 queue.enqueueStream(job, stream, server.quality, server.label)
