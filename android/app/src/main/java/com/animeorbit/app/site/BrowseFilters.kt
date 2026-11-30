@@ -38,6 +38,12 @@ object BrowseOptions {
         "archery" to "رماية بالقوس", "aviation" to "طيران", "performing-arts" to "فنون الأداء", "visual-arts" to "فنون بصرية",
         "pets" to "حيوانات أليفة", "cats" to "قطط"
     )
+    /** The filter value for a genre as an anime page names it ("أكشن", "Action" or "action"), or null. */
+    fun genreValue(name: String): String? {
+        val text = name.trim()
+        val slug = text.lowercase().replace(' ', '-')
+        return genres.entries.firstOrNull { (value, label) -> label == text || value == slug }?.key
+    }
     val types = listOf("TV", "TV Short", "OVA", "ONA", "Special", "Music")
     val statuses = linkedMapOf("ongoing" to "يعرض الآن", "completed" to "مكتمل", "upcoming" to "قادم")
     val seasons = linkedMapOf("winter" to "شتاء", "spring" to "ربيع", "summer" to "صيف", "fall" to "خريف")

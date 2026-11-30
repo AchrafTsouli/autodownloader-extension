@@ -779,6 +779,25 @@ function testLibraryValidation() {
     assert.throws(() => validate({...backup,list:[{...backup.list[0],url:'https://evil.example/anime/test'}]}),/invalid anime URL/);
     assert.throws(() => validate({...backup,list:[backup.list[0],backup.list[0]]}),/duplicate/);
     assert.throws(() => validate({...backup,list:[{...backup.list[0],knownEpisodes:[-2]}]}),/Invalid episode/);
+    // Android app export (Settings > Backup > Export for extension): library only, no settings.
+    const android={format:'anime-orbit',schema:1,source:'android',exportedAt:1,list:[
+        {url:'https://witanime.site/anime/example',title:'Example (phone)',season:'Fall',year:2025,knownEpisodes:[1,2,3,4],watchedEpisodes:[1,2,4],
+            watchStatus:'Watching',rating:9,notes:'',favorite:true,tags:['fantasy'],notificationMode:'muted',poster:'',lastWatchedAt:5000},
+        {url:'https://witanime.site/anime/phone-only',title:'Phone only',season:'Winter',year:2026,knownEpisodes:[1],watchedEpisodes:[],
+            watchStatus:'Planning',rating:0,notes:'',favorite:false,tags:[],notificationMode:'instant',poster:'',lastWatchedAt:0}]};
+    const fromPhone=validate(android);
+    const merge=vm.runInNewContext('mergeOrbitLibraries',sandbox);
+    const merged=merge(restored.list,fromPhone.list);
+    assert.equal(merged.added,1,'new titles from the phone are added');
+    assert.equal(merged.updated,1,'titles followed on both sides are updated');
+    const example=merged.list.find(item => item.url.endsWith('/example'));
+    assert.equal(example.title,'Example','existing titles keep their details');
+    assert.equal(example.notes,'Keep me');
+    assert.deepEqual([...example.knownEpisodes],[1,2,3,4]);
+    assert.deepEqual([...example.watchedEpisodes],[1,2,3,4],'watched episodes from both sides are combined');
+    assert.equal(example.lastWatchedAt,5000);
+    assert.deepEqual([...restored.list[0].watchedEpisodes],[1,3],'the local list is not modified in place');
+    assert.equal(merge(merged.list,fromPhone.list).updated,0,'merging the same backup twice changes nothing');
     const settings={quietEnabled:true,quietStart:22,quietEnd:8};
     assert.equal(quiet(settings,new Date(2026,9,9,23)),true);
     assert.equal(quiet(settings,new Date(2026,9,9,7)),true);

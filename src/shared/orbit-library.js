@@ -168,6 +168,29 @@ function validateOrbitBackup(value) {
     });
     return {list,settings:validateOrbitSettings(value.settings),preferences:validateOrbitPreferences(value.preferences),presets:validateOrbitPresets(value.presets)};
 }
+// Merge for backups from another device (for example the Android app): new
+// titles are added; titles already here keep their details, but their known
+// and watched episodes are combined so progress made elsewhere is not lost.
+// Both lists must already be validated (validateOrbitBackup / stored library).
+function mergeOrbitLibraries(local, incoming) {
+    const byUrl = new Map(local.map(item => [item.url, item]));
+    let added = 0, updated = 0;
+    const list = local.map(item => ({...item}));
+    for (const item of incoming) {
+        const index = list.findIndex(old => old.url === item.url);
+        if (index < 0) { list.push(item); added++; continue; }
+        const current = list[index], before = byUrl.get(item.url);
+        const knownEpisodes = [...new Set([...(before.knownEpisodes || []), ...item.knownEpisodes])].sort((a,b) => a-b);
+        const watchedEpisodes = [...new Set([...watchedEpisodeNumbers(before), ...item.watchedEpisodes])].filter(n => knownEpisodes.includes(n)).sort((a,b) => a-b);
+        const changed = knownEpisodes.length !== (before.knownEpisodes || []).length || watchedEpisodes.length !== watchedEpisodeNumbers(before).length;
+        if (!changed) continue;
+        Object.assign(current, {knownEpisodes, watchedEpisodes, latest:Math.max(current.latest || 0, ...knownEpisodes),
+            lastWatchedAt:Math.max(current.lastWatchedAt || 0, item.lastWatchedAt || 0)});
+        migrateLibraryItem(current);
+        updated++;
+    }
+    return {list, added, updated};
+}
 function validateOrbitPreferences(raw = {}) {
     const result={};
     const choices={quality:['4K','FHD','HD','SD'],downloadManager:['browser','external'],fallbackMode:['fallback','lower','smallest','strict']};

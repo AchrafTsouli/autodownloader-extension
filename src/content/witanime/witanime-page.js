@@ -455,7 +455,9 @@
             return;
         }
         $('watchTime').textContent = `${minutes(seen)} / ${minutes(needed)} min`;
-        $('watchHint').textContent = 'Marked watched automatically while this tab stays open. Skipping ahead in the player doesn’t count; use “Mark watched now”.';
+        $('watchHint').textContent = !countingAllowed()
+            ? 'Starts counting when you press play in the player.'
+            : 'Marked watched automatically while this tab stays open. Skipping ahead in the player doesn’t count; use “Mark watched now”.';
     }
 
     function render() {
@@ -603,10 +605,31 @@
 
     // ---- Automatic "watched" --------------------------------------------
     // The video plays in a cross-origin frame, so its playback position cannot
-    // be read. Count the time this episode page is open and visible instead.
+    // be read. Count the time this episode page is open and visible instead,
+    // but only once the player was started in this tab: pressing the site's
+    // play button, clicking in the player, or focusing its video frame. A tab
+    // left open on an episode therefore no longer counts as watching it.
+    // If the site's player markup changes (no [data-player-frame]), the
+    // visible-time rule applies alone, as before.
+    const engagedKey = `animeOrbitPlaying:${slug}:${episodeNumber}`;
+    let playerEngaged = sessionStorage.getItem(engagedKey) === '1';
+    const playerFrame = () => document.querySelector('[data-player-frame]');
+    const engagePlayer = () => {
+        if (playerEngaged) return;
+        playerEngaged = true;
+        try { sessionStorage.setItem(engagedKey, '1'); } catch {}
+        renderWatch();
+    };
+    document.addEventListener('click', event => { if (event.target instanceof Element && event.target.closest('[data-player-frame]')) engagePlayer(); }, true);
+    // Clicking inside the cross-origin video frame moves focus to it and blurs this window.
+    window.addEventListener('blur', () => setTimeout(() => {
+        const active = document.activeElement;
+        if (active?.tagName === 'IFRAME' && playerFrame()?.contains(active)) engagePlayer();
+    }, 0));
+    const countingAllowed = () => playerEngaged || !playerFrame();
     let marking = false;
     if (isEpisodePage) setInterval(async () => {
-        if (document.visibilityState !== 'visible' || !state.item || !state.autoWatch || isWatched() || marking) return;
+        if (document.visibilityState !== 'visible' || !state.item || !state.autoWatch || isWatched() || marking || !countingAllowed()) return;
         seen += 5;
         try { sessionStorage.setItem(seenKey, String(seen)); } catch {}
         if (seen >= neededSeconds()) {

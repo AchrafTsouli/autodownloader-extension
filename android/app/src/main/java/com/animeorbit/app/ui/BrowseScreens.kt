@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -89,7 +90,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-private var cachedSchedule: List<List<AnimeCard>>? = null
+/** The week as last loaded, and when; reloaded after six hours or from the refresh button. */
+private var cachedSchedule: Pair<Long, List<List<AnimeCard>>>? = null
+private const val SCHEDULE_MAX_AGE_MS = 6 * 60 * 60 * 1000L
 private val DAY_NAMES = listOf("الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت")
 
 // ---------------------------------------------------------------- Schedule
@@ -100,9 +103,16 @@ fun ScheduleScreen(app: OrbitApp, navigator: Navigator) {
     val today = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1
     // Today first, then the rest of the week in order.
     val order = remember(today) { (0..6).map { (today + it) % 7 } }
+    var refreshes by remember { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Text(uiText("Schedule"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
-        Loader(key = "schedule", load = { cachedSchedule ?: app.pages.schedule().also { cachedSchedule = it } },
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
+            Text(uiText("Schedule"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = { cachedSchedule = null; refreshes++ }) { Icon(Icons.Filled.Refresh, uiText("Refresh")) }
+        }
+        Loader(key = "schedule-$refreshes", load = {
+            cachedSchedule?.takeIf { System.currentTimeMillis() - it.first < SCHEDULE_MAX_AGE_MS }?.second
+                ?: app.pages.schedule().also { cachedSchedule = System.currentTimeMillis() to it }
+        },
             placeholder = { PosterGridPlaceholder() }) { week, _ ->
             val pager = rememberPagerState(initialPage = app.ui.scheduleDay.coerceIn(0, 6).takeIf { app.ui.scheduleDay >= 0 } ?: 0) { 7 }
             val scope = rememberCoroutineScope()

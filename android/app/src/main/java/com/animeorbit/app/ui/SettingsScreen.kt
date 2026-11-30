@@ -67,6 +67,17 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
                 .onSuccess { toast("Backup saved") }.onFailure { toast("Backup failed: ${it.message}") }
         }
     }
+    val extensionExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        uri ?: return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) {
+                val (text, count) = Backup.toExtension(app.library.value, com.animeorbit.app.site.Site.ORIGIN)
+                context.contentResolver.openOutputStream(uri)!!.use { it.write(text.toByteArray()) }
+                count
+            } }.onSuccess { toast(tr(app, "Saved $it anime for the extension", "تم حفظ $it أنمي للإضافة")) }
+                .onFailure { toast("Backup failed: ${it.message}") }
+        }
+    }
     var importPreview by remember { mutableStateOf<Pair<com.animeorbit.app.data.LibraryData, String>?>(null) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
@@ -97,6 +108,8 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
             IconButton(onClick = { navigator.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text(uiText("Settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
+
+        Section("Site") { SiteSection(app) }
 
         Section("Playback") {
             Label("Preferred quality")
@@ -206,17 +219,61 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
                 }) { Text(uiText("Export")) }
                 OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text(uiText("Import")) }
             }
+            OutlinedButton(onClick = {
+                extensionExporter.launch("anime-orbit-for-extension-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.json")
+            }) { Text(tr(app, "Export for extension", "تصدير للإضافة")) }
             OutlinedButton(onClick = { scope.launch { runCatching { withContext(Dispatchers.IO) { app.library.recover() } }
                 .onSuccess { toast(if (it) tr(app, "Previous library restored", "تم استعادة المكتبة السابقة") else tr(app, "No recovery copy exists", "لا توجد نسخة استعادة")) }.onFailure { toast(it.message.orEmpty()) } } }) { Text(tr(app, "Restore pre-import copy", "استعادة نسخة ما قبل الاستيراد")) }
-            Text(uiText("Import also accepts the Anime Orbit extension's backup file."), style = MaterialTheme.typography.bodySmall,
+            Text(tr(app, "Import also accepts the Anime Orbit extension's backup file (watched episodes are combined). " +
+                "Export for extension makes a file the extension can merge: Settings › Restore a backup. Movies stay on the phone.",
+                "الاستيراد يقبل أيضاً ملف نسخة الإضافة (تُدمج الحلقات المشاهدة). «تصدير للإضافة» ينشئ ملفاً يمكن للإضافة دمجه. الأفلام تبقى على الهاتف."), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Section("About") {
             val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
-            Text("Anime Orbit $version · personal app for witanime.site", style = MaterialTheme.typography.bodySmall)
+            Text("Anime Orbit $version · personal app for ${settings.siteOrigin.removePrefix("https://")}", style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+/**
+ * WitAnime's address and a compatibility check. The check reads the home,
+ * schedule, an anime page, browse and the episode sitemap at the typed
+ * address, so a move (or a markup change) shows up as a failing line.
+ */
+@Composable
+private fun SiteSection(app: OrbitApp) {
+    val current by rememberLibrary(app) { it.settings.siteOrigin }
+    var address by remember(current) { mutableStateOf(current.removePrefix("https://")) }
+    var checking by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<com.animeorbit.app.site.SiteCheck>?>(null) }
+    val scope = rememberCoroutineScope()
+    val normalized = com.animeorbit.app.site.Site.normalizeOrigin(address)
+    androidx.compose.material3.OutlinedTextField(value = address, onValueChange = { address = it; results = null }, singleLine = true,
+        label = { Text(tr(app, "WitAnime address", "عنوان الموقع")) }, isError = normalized == null,
+        supportingText = { if (normalized == null) Text(tr(app, "Enter an address such as witanime.site", "أدخل عنواناً مثل witanime.site")) },
+        modifier = Modifier.fillMaxWidth())
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(enabled = normalized != null && !checking, onClick = {
+            checking = true; results = null
+            scope.launch { results = app.pages.selfCheck(normalized!!); checking = false }
+        }) { Text(if (checking) tr(app, "Checking…", "جارٍ الفحص…") else tr(app, "Check site", "فحص الموقع")) }
+        if (normalized != null && normalized != current) OutlinedButton(onClick = { app.library.changeSite(normalized); results = null }) {
+            Text(tr(app, "Use this address", "استخدام هذا العنوان"))
+        }
+    }
+    results?.let { list ->
+        list.forEach { check ->
+            Text((if (check.ok) "✓ " else "✗ ") + "${check.name}: ${check.detail}", style = MaterialTheme.typography.bodySmall,
+                color = if (check.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+        }
+        if (list.any { !it.ok }) Text(tr(app, "Failing lines mean the site moved or changed its pages. Try another address, or update the app.",
+            "الأسطر الفاشلة تعني أن الموقع انتقل أو تغيرت صفحاته. جرّب عنواناً آخر أو حدّث التطبيق."), style = MaterialTheme.typography.bodySmall)
+    }
+    if (results == null) Text(tr(app, "If WitAnime moves, enter its new address, check it, then use it. Followed anime and progress are kept.",
+        "إذا انتقل الموقع، أدخل عنوانه الجديد وافحصه ثم استخدمه. تبقى المتابعات والتقدم كما هي."),
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

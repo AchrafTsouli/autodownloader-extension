@@ -110,7 +110,9 @@ data class Settings(
     val subtitleSize: Float = 1f,
     val subtitleBackground: Boolean = true,
     val subtitleDelayMs: Long = 0,
-    val language: String = "en"
+    val language: String = "en",
+    /** WitAnime's address; change it in Settings > Site if the site moves again. */
+    val siteOrigin: String = com.animeorbit.app.site.Site.DEFAULT_ORIGIN
 )
 
 @Serializable
@@ -239,6 +241,17 @@ class Library(context: Context) {
 
     fun settings(change: (Settings) -> Settings) = update { data ->
         data.withSettings(change(data.settings))
+    }
+
+    /**
+     * Moves the app to a new WitAnime address: saves it and rewrites stored
+     * poster addresses that pointed at the old one (anime pages are stored by
+     * slug, so they follow automatically).
+     */
+    fun changeSite(origin: String) = update { data ->
+        val old = com.animeorbit.app.site.Site.ORIGIN
+        com.animeorbit.app.site.Site.use(origin)
+        data.withSiteMigrated(old).copy(settings = data.settings.copy(siteOrigin = com.animeorbit.app.site.Site.ORIGIN))
     }
 
     fun exportJson(): String = json.encodeToString(LibraryData.serializer(), value)

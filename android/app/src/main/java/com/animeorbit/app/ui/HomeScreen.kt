@@ -190,8 +190,7 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
                         item(key = "title-${row.title}") {
                             SectionTitle(row.title, trailing = if (row.anime.any { it.isMovie }) ({
                                 androidx.compose.material3.TextButton(onClick = {
-                                    app.ui.filters = com.animeorbit.app.site.BrowseFilters(movies = true, sort = "Most Viewed")
-                                    app.ui.results.clear(); app.ui.page = 0; app.ui.endReached = false; app.ui.loadedFor = null
+                                    app.ui.showBrowse(com.animeorbit.app.site.BrowseFilters(movies = true, sort = "Most Viewed"))
                                     navigator.open(Route.Browse)
                                 }) { Text(uiText("See all")) }
                             }) else null)

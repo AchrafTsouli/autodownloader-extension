@@ -53,10 +53,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 private const val TAG = "AnimeOrbit"
 
 /** Hosts a download page may move through. Anything else (ads) is not allowed to take over the page. */
-private val ALLOWED_HOSTS = listOf(
-    "witanime.site", "mediafire.com", "workupload.com", "gofile.io", "send.now", "mp4upload.com", "hexload.com",
+private val FILE_HOSTS = listOf(
+    "mediafire.com", "workupload.com", "gofile.io", "send.now", "mp4upload.com", "hexload.com",
     "wtsrv.xyz", "rf.gd", "mega4upload.net", "drive.google.com", "googleusercontent.com", "usercontent.google.com"
 )
+
+/** The file hosts plus WitAnime at its current address (Settings > Site). */
+private val ALLOWED_HOSTS get() = FILE_HOSTS + Site.ORIGIN.removePrefix("https://").substringBefore(':')
 
 /** Clicks the host's own download button, like the extension's host scripts did. */
 private fun autoClickScript(host: String): String = """

@@ -12,3 +12,15 @@ fun LibraryData.appendQueue(incoming: List<QueuedEpisode>): LibraryData {
         queue.map { "${it.slug}/${it.number}" }).toMutableSet()
     return copy(queue = queue + incoming.filter { taken.add("${it.slug}/${it.number}") })
 }
+
+/** Rewrites stored addresses (posters) from the [old] site address to the current one. */
+fun LibraryData.withSiteMigrated(old: String): LibraryData {
+    fun move(url: String) = com.animeorbit.app.site.Site.migrate(url, old)
+    return copy(
+        follows = follows.mapValues { (_, item) -> item.copy(poster = move(item.poster)) },
+        progress = progress.mapValues { (_, entry) -> entry.copy(poster = move(entry.poster)) },
+        downloads = downloads.map { it.copy(poster = move(it.poster)) },
+        queue = queue.map { it.copy(poster = move(it.poster)) },
+        pendingAuto = pendingAuto.map { it.copy(poster = move(it.poster)) }
+    )
+}

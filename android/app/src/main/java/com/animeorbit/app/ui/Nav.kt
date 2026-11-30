@@ -62,4 +62,10 @@ class UiMemory {
     var searchQuery by mutableStateOf("")
     var searchResults by mutableStateOf<List<AnimeCard>?>(null)
     var searchedFor by mutableStateOf("")
+
+    /** Resets the Browse tab to [next]; it loads them on its next composition. */
+    fun showBrowse(next: BrowseFilters) {
+        filters = next
+        results.clear(); page = 0; endReached = false; loadedFor = null
+    }
 }

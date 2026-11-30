@@ -26,14 +26,18 @@ function parseWitAnimeSchedule(html) {
 
 // Sanitized weekday links from the user's Oct 8, 2026 saved schedule.
 // No HTML, cookies, CSRF token, or account information is bundled.
-const WITANIME_SCHEDULE_SNAPSHOT = {capturedAt:Date.parse('2026-10-08T00:00:00Z'),entries:{}};
+// Fallback used only until the first live schedule download succeeds. Refresh it each
+// season: node tests/run-tests.js <saved /schedule page> checks that it matches.
+const WITANIME_SCHEDULE_SNAPSHOT = {capturedAt:Date.parse('2026-11-30T00:00:00Z'),entries:{}};
+// After this long the seasons have changed and the bundled days would mislead; it is ignored.
+const WITANIME_SCHEDULE_SNAPSHOT_MAX_AGE = 120 * 86400000;
 const snapshotGroups = [
-    ['one-piece','seihantai-na-kimi-to-boku-2nd-season','aoashi-season-2','tempal-item-no-chikara','tensei-kizoku-kantei-skill-de-nariagaru-3rd-season','ao-no-hako-season-2','mezametara-saikyou-soubi-to-uchuusenmochi-datta-node-ikkodate-mezashite-youhei-toshite-jiyuu-ni-ikitai','ojisan-wa-kawaii-mono-ga-osuki','yowaki-max-reijo-nano-ni-ratsuwan-konyakusha-sama-no-kake-ni-notte-shimatta','hotel-inhumans-season-2','kanata-kara','tank-chair'],
-    ['seitokai-ni-mo-ana-wa-aru','doumo-suki-na-hito-ni-horegusuri-wo-irai-sareta-majo-desu','tensei-goblin-dakedo-shitsumon-aru','psyren'],
-    ['sora-wa-akai-kawa-no-hotori','shiotaiou-no-satou-san-ga-ore-ni-dake-amai','choujun-choujou-senpai','chii-fuyo','battle-spirits-re-zekkai-no-ku','kyouran-reijou-nia-liston'],
-    ['tensei-shitara-ken-deshita-ii','shin-tennis-no-ouji-sama-u-17-world-cup-kesshou-member-kettei-sen','tantei-wa-mou-shindeiru-season2','sasaki-to-pii-chan-season-2','sekai-saikyou-no-majo-hajimemashita','magic-knight-rayearth-2026','jyu-oh-mujin-dandivine','kikansha-no-mahou-wa-tokubetsu-desu-2nd-season'],
-    ['tsuihou-sareta-tensei-juukishi-wa-game-chishiki-de-musou-suru','fx-senshi-kurumi-chan','koori-no-jouheki-2nd-season','hyouken-no-majutsushi-ga-sekai-wo-suberu-ii'],
-    ['shiguang-dailiren-3rd-season','steel-ball-run-jojo-no-kimyou-na-bouken','nige-jouzu-no-wakagimi-2nd-season','uchi-no-otouto-domo-ga-sumimasen','tokyo-revengers-santen-sensou-hen','kusuriya-no-hitorigoto-3rd-season-cour-1','tougen-anki-nikko-kegon-no-taki-hen'],
-    ['black-clover-2nd-season','bleach-sennen-kessen-hen-kashin-tan','meitantei-conan','honzuki-no-gekokujou-shisho-ni-naru-tame-ni-wa-shudan-wo-erandeiraremasen-ryushu-no-youjo','yasei-no-last-boss-ga-arawareta-2nd-season','keroro-gunsou','romelia-senki','tensei-shita-daiseijo-wa-seijo-de-aru-koto-wo-hitakakusu','vertex-force','zombie-sagashitemasu','marronnier-oukoku-no-shichinin-no-kishi','kashita-maryoku-wa-revo-barai-de-kyousei-choushuu','magicalexplorer','ranma12-3rd-season','genso-suikoden']
+    ['one-piece','dragon-ball-super-beerus','ao-no-hako-season-2','aoashi-season-2','tempal-item-no-chikara','diamond-no-ace-act-ii-second-season-cour-2','tensei-kizoku-kantei-skill-de-nariagaru-3rd-season','yozakura-san-chi-no-daisakusen-2nd-season-cour-2','yowaki-max-reijo-nano-ni-ratsuwan-konyakusha-sama-no-kake-ni-notte-shimatta','hotel-inhumans-season-2','mezametara-saikyou-soubi-to-uchuusenmochi-datta-node-ikkodate-mezashite-youhei-toshite-jiyuu-ni-ikitai','tank-chair','shinja-zero-no-megami-sama-to-hajimeru-isekai-kouryaku','ojisan-wa-kawaii-mono-ga-osuki','kanata-kara'],
+    ['psyren','doumo-suki-na-hito-ni-horegusuri-wo-irai-sareta-majo-desu','tensei-goblin-dakedo-shitsumon-aru'],
+    ['kyouran-reijou-nia-liston','genso-suikoden','shiotaiou-no-satou-san-ga-ore-ni-dake-amai','chii-fuyo','chitose-kun-wa-ramune-bin-no-naka-2nd-cour','choujun-choujou-senpai','mahou-shoujo-ikusei-keikaku-restart','sora-wa-akai-kawa-no-hotori','dark-machine-the-animation','battle-spirits-re-zekkai-no-ku'],
+    ['tensei-shitara-ken-deshita-ii','kikansha-no-mahou-wa-tokubetsu-desu-2nd-season','sasaki-to-pii-chan-season-2','tantei-wa-mou-shindeiru-season2','sekai-saikyou-no-majo-hajimemashita','shin-tennis-no-ouji-sama-u-17-world-cup-kesshou-member-kettei-sen','magic-knight-rayearth-2026','jyu-oh-mujin-dandivine','zi-jin-yu-miao-fang'],
+    ['koori-no-jouheki-2nd-season','tsuihou-sareta-tensei-juukishi-wa-game-chishiki-de-musou-suru','fx-senshi-kurumi-chan','hyouken-no-majutsushi-ga-sekai-wo-suberu-ii'],
+    ['shiguang-dailiren-3rd-season','steel-ball-run-jojo-no-kimyou-na-bouken','kusuriya-no-hitorigoto-3rd-season-cour-1','tokyo-revengers-santen-sensou-hen','tougen-anki-nikko-kegon-no-taki-hen','hotaru-no-yomeiri','uchi-no-otouto-domo-ga-sumimasen','toaru-anbu-no-item','devils-crest','aoki-denshou-welsh-shedar'],
+    ['black-clover-2nd-season','bleach-sennen-kessen-hen-kashin-tan','meitantei-conan','yasei-no-last-boss-ga-arawareta-2nd-season','ranma12-3rd-season','seitokai-ni-mo-ana-wa-aru','romelia-senki','tensei-shita-daiseijo-wa-seijo-de-aru-koto-wo-hitakakusu','zombie-sagashitemasu','magicalexplorer','kashita-maryoku-wa-revo-barai-de-kyousei-choushuu','shuiro-no-kamen','marronnier-oukoku-no-shichinin-no-kishi','keroro-gunsou','kyoufu-collector','vertex-force','dreamland']
 ];
 snapshotGroups.forEach((slugs,day) => slugs.forEach(slug => {WITANIME_SCHEDULE_SNAPSHOT.entries[`https://witanime.site/anime/${slug}`]=day;}));

@@ -162,7 +162,9 @@ const dataActions = {
         if (!file || file.size > 10 * 1024 * 1024) throw new Error('Choose a JSON backup smaller than 10 MB');
         const backup = JSON.parse(await file.text());
         const preview = validateOrbitBackup(backup), replace = $('backupReplace').checked;
-        if (!confirm(`${replace ? 'Replace your library with' : 'Merge new titles from'} ${preview.list.length} anime? ${replace ? 'A recovery copy will be saved.' : 'Existing titles will not be changed.'}`)) return null;
+        const merge = replace ? null : mergeOrbitLibraries((await send({ type: 'TRACKER_GET' })).list, preview.list);
+        if (!confirm(replace ? `Replace your library with ${preview.list.length} anime? A recovery copy will be saved.`
+            : `Merge ${preview.list.length} anime: ${merge.added} new, ${merge.updated} with more watched episodes. Existing titles keep their details and settings stay as they are. A recovery copy will be saved.`)) return null;
         await library('import', { backup, replace });
         await reloadSettings();
         return 'Backup restored.';
@@ -198,7 +200,7 @@ const dataActions = {
         }
         if (encoded.length > 90000 || await syncDigest(encoded) !== manifest.hash) throw new Error('Sync is incomplete or damaged; nothing was changed');
         const backup = decodeSyncBackup(encoded), preview = validateOrbitBackup(backup), replace = $('backupReplace').checked;
-        if (!confirm(`${replace ? 'Replace your library with' : 'Merge new titles from'} the synced backup of ${preview.list.length} anime, uploaded ${new Date(manifest.at).toLocaleString()}? Existing titles win during a merge.`)) return null;
+        if (!confirm(`${replace ? 'Replace your library with' : 'Merge'} the synced backup of ${preview.list.length} anime, uploaded ${new Date(manifest.at).toLocaleString()}? ${replace ? '' : 'Existing titles keep their details; watched episodes are combined.'}`)) return null;
         await library('import', { backup, replace });
         await reloadSettings();
         return 'Synced library restored; a recovery copy was saved.';

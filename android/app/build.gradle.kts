@@ -1,7 +1,18 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+// Release signing key, read from android/keystore.properties (kept out of git).
+// The phone only installs updates signed with the key it already has, so every
+// release must use this same key. Without the file, release builds fall back to
+// this computer's debug key and say so.
+val releaseKeys = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -14,18 +25,35 @@ android {
         applicationId = "com.animeorbit.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
+        manifestPlaceholders["appLabel"] = "Anime Orbit"
+    }
+
+    signingConfigs {
+        if (releaseKeys.getProperty("storeFile") != null) create("release") {
+            storeFile = file(releaseKeys.getProperty("storeFile"))
+            storePassword = releaseKeys.getProperty("storePassword")
+            keyAlias = releaseKeys.getProperty("keyAlias")
+            keyPassword = releaseKeys.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
+        // A separate app next to the release one, so testing never touches the real library.
+        debug {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Orbit Debug"
+        }
         release {
             // Shrunk and optimized: Compose runs several times faster than in the debug build.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Personal sideloaded app: the release build is signed with the debug key.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug").also {
+                logger.warn("keystore.properties not found: release is signed with this computer's debug key, " +
+                    "and the phone will refuse it as an update unless that is the key it already has.")
+            }
         }
     }
     compileOptions {
@@ -69,4 +97,6 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
 
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for the parser tests (android.jar only has stubs on the JVM).
+    testImplementation("org.json:json:20250517")
 }

@@ -1,16 +1,13 @@
 package com.animeorbit.app.site
 
-import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONArray
 import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
-import org.jsoup.nodes.Element
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -89,58 +86,23 @@ fun parseSources(json: String): List<SiteSource> {
     }
 }
 
+/** One line of the site compatibility check (Settings > Site). */
+data class SiteCheck(val name: String, val ok: Boolean, val detail: String)
+
 /**
- * The open HTML pages, read with OkHttp + Jsoup. Tested 23 Nov 2026: home,
- * search, schedule, anime and movie pages all answer plain HTTP.
+ * The open HTML pages, read with OkHttp; [WitAnimeParser] turns them into app
+ * data. Tested 23 Nov 2026: home, search, schedule, anime and movie pages all
+ * answer plain HTTP.
  */
 class WitAnimePages(private val userAgent: String) {
     private val client = OkHttpClient.Builder()
         .callTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    suspend fun home(): HomeData = withContext(Dispatchers.IO) {
-        val document = load("/")
-        val featured = document.select("h2[title] > a[href*=/anime/]").mapNotNull { link ->
-            val slug = slugOf(link.absUrl("href"), "anime") ?: return@mapNotNull null
-            val banner = link.parents().firstOrNull { it.select("img[src*=/banners/]").isNotEmpty() }
-                ?.selectFirst("img[src*=/banners/]")?.absUrl("src").orEmpty()
-            FeaturedAnime(slug, link.text(), banner)
-        }.distinctBy { it.slug }
-
-        val rows = rows(document)
-        HomeData(featured, rows)
-    }
-
-    /**
-     * Rows of a page: each <h2> starts a row and the cards after it (links
-     * holding an image) belong to it. Used by the home, seasonal and anime pages.
-     */
-    private fun rows(document: Document): List<HomeRow> {
-        val rows = mutableListOf<HomeRow>()
-        var title: String? = null
-        val episodes = mutableListOf<EpisodeCard>()
-        val anime = mutableListOf<AnimeCard>()
-        fun flush() {
-            val t = title
-            if (t != null && (episodes.isNotEmpty() || anime.isNotEmpty())) {
-                rows += HomeRow(t, episodes.distinctBy { it.ref.key }, anime.distinctBy { it.slug + it.isMovie })
-            }
-            episodes.clear(); anime.clear()
-        }
-        for (element in document.select("h2, a[href]")) {
-            if (element.tagName() == "h2") {
-                if (element.hasAttr("title")) continue // hero slide titles
-                flush(); title = element.text(); continue
-            }
-            if (element.selectFirst("img") == null) continue
-            episodeCard(element)?.let { episodes += it } ?: animeCard(element)?.let { anime += it }
-        }
-        flush()
-        return rows
-    }
+    suspend fun home(): HomeData = withContext(Dispatchers.IO) { WitAnimeParser.home(load("/")) }
 
     /** /seasonal: this season's anime, then last season's most viewed. */
-    suspend fun seasonal(): List<HomeRow> = withContext(Dispatchers.IO) { rows(load("/seasonal")).filter { it.anime.isNotEmpty() } }
+    suspend fun seasonal(): List<HomeRow> = withContext(Dispatchers.IO) { WitAnimeParser.seasonal(load("/seasonal")) }
 
     /**
      * The newest episodes with their upload time, from the last episode
@@ -148,32 +110,19 @@ class WitAnimePages(private val userAgent: String) {
      * One request covers every followed anime.
      */
     suspend fun latestReleases(): List<Release> = withContext(Dispatchers.IO) {
-        val index = get("${Site.ORIGIN}/sitemap.xml")
-        val last = Regex("<loc>([^<]*sitemap-episodes-(\\d+)\\.xml)</loc>").findAll(index)
-            .maxByOrNull { it.groupValues[2].toInt() }?.groupValues?.get(1) ?: return@withContext emptyList()
-        val xml = get(last)
-        Regex("<loc>([^<]+)</loc>\\s*<lastmod>([^<]+)</lastmod>").findAll(xml).mapNotNull { match ->
-            val route = Regex("/watch/([^/]+)/(\\d+)/?$").find(Uri.parse(match.groupValues[1]).path.orEmpty()) ?: return@mapNotNull null
-            val at = runCatching { java.time.OffsetDateTime.parse(match.groupValues[2]).toInstant().toEpochMilli() }.getOrNull() ?: return@mapNotNull null
-            Release(route.groupValues[1], route.groupValues[2].toInt(), at)
-        }.toList()
+        val last = WitAnimeParser.latestEpisodeSitemap(get("${Site.ORIGIN}/sitemap.xml")) ?: return@withContext emptyList()
+        WitAnimeParser.releases(get(last))
     }
 
     /** Every anime and movie address on the site (2 062 anime on 24 Nov 2026), for instant search. */
     suspend fun catalogue(): List<CatalogueEntry> = withContext(Dispatchers.IO) {
-        listOf("sitemap-anime.xml" to false, "sitemap-movies.xml" to true).flatMap { (file, movie) ->
-            val kind = if (movie) "movie" else "anime"
-            Regex("<loc>[^<]*/$kind/([^<]+?)/?</loc>").findAll(get("${Site.ORIGIN}/$file"))
-                .map { CatalogueEntry(it.groupValues[1], movie) }.toList()
-        }.distinctBy { it.slug + it.isMovie }
+        (WitAnimeParser.catalogue(get("${Site.ORIGIN}/sitemap-anime.xml"), movies = false) +
+            WitAnimeParser.catalogue(get("${Site.ORIGIN}/sitemap-movies.xml"), movies = true)).distinctBy { it.slug + it.isMovie }
     }
 
     suspend fun search(query: String): List<AnimeCard> = withContext(Dispatchers.IO) {
         val url = "${Site.ORIGIN}/search".toHttpUrl().newBuilder().addQueryParameter("q", query).build().toString()
-        val document = parse(get(url), url)
-        document.select("a[href]").mapNotNull { link ->
-            animeCard(link)?.takeIf { it.title.isNotBlank() }
-        }.distinctBy { it.slug + it.isMovie }
+        WitAnimeParser.search(parse(get(url), url))
     }
 
     /**
@@ -198,87 +147,64 @@ class WitAnimePages(private val userAgent: String) {
             filters.version?.let { addQueryParameter("version", it) }
             if (filters.sort != "A-Z") addQueryParameter("sort", filters.sort)
         }.build().toString()
-        val document = parse(get(url), url)
-        // Result cards carry an <h3> title; the sidebar's "most viewed" cards do not.
-        document.select("a[href]").filter { it.selectFirst("h3") != null }
-            .mapNotNull { animeCard(it) }.distinctBy { it.slug }
+        WitAnimeParser.browse(parse(get(url), url))
     }
 
     /** Seven days, Sunday = 0, each with the anime WitAnime lists on it. */
-    suspend fun schedule(): List<List<AnimeCard>> = withContext(Dispatchers.IO) {
-        val document = load("/schedule")
-        val days = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")
-        days.map { day ->
-            val section = document.selectFirst("section[aria-labelledby=schedule-day-$day]")
-            section?.select("a[href]")?.mapNotNull { animeCard(it) }?.distinctBy { it.slug }.orEmpty()
-        }
-    }
+    suspend fun schedule(): List<List<AnimeCard>> = withContext(Dispatchers.IO) { WitAnimeParser.schedule(load("/schedule")) }
 
     suspend fun anime(slug: String, isMovie: Boolean): AnimeDetails = withContext(Dispatchers.IO) {
-        val document = load(if (isMovie) "/movie/$slug" else "/anime/$slug")
-        val ld = document.select("script[type=application/ld+json]").map { it.data() }
-            .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
-            .firstOrNull { it.optString("@type") in setOf("TVSeries", "Movie") }
-        val genres = ld?.optJSONArray("genre")?.let { array -> (0 until array.length()).map { array.getString(it) } }.orEmpty()
-        val info = document.select("span.text-neutral-400").mapNotNull { label ->
-            val value = label.nextElementSibling()?.text()?.trim().orEmpty()
-            val name = label.text().trim()
-            if (name.isEmpty() || value.isEmpty() || value.length > 80) null else name to value
-        }.distinctBy { it.first }
-        val episodes = if (isMovie) emptyList() else episodeNumbers(document, slug)
-        val poster = document.selectFirst("img[src*=/posters/]")?.absUrl("src").orEmpty()
-        val pageRows = rows(document)
-        AnimeDetails(
-            slug = slug,
-            isMovie = isMovie,
-            title = ld?.optString("name")?.takeIf { it.isNotBlank() } ?: document.selectFirst("h1")?.text().orEmpty(),
-            altTitle = ld?.optString("alternateName")?.takeIf { it.isNotBlank() },
-            synopsis = ld?.optString("description").orEmpty(),
-            poster = poster,
-            banner = ld?.optString("image")?.takeIf { it.isNotBlank() } ?: poster,
-            genres = genres,
-            info = info,
-            episodes = episodes,
-            episodeCount = ld?.optInt("numberOfEpisodes")?.takeIf { it > 0 },
-            related = pageRows.firstOrNull { it.title.contains("صلة") }?.anime.orEmpty().filterNot { it.slug == slug && it.isMovie == isMovie },
-            recommended = pageRows.firstOrNull { it.title.contains("يعجبك") }?.anime.orEmpty(),
-            trailer = Regex("youtube(?:-nocookie)?\\.com/embed/([\\w-]{11})").find(document.html())?.groupValues?.get(1)
-        )
+        WitAnimeParser.anime(load(if (isMovie) "/movie/$slug" else "/anime/$slug"), slug, isMovie)
     }
 
     /** Episode numbers listed on an anime page (used by the new-episode check). */
     suspend fun episodeList(slug: String): List<Int> = withContext(Dispatchers.IO) {
-        episodeNumbers(load("/anime/$slug"), slug)
+        WitAnimeParser.episodeNumbers(load("/anime/$slug"), slug)
     }
 
-    private fun episodeNumbers(document: Document, slug: String): List<Int> =
-        document.select("a[href*=/watch/$slug/]").mapNotNull { link ->
-            val path = Uri.parse(link.absUrl("href")).path.orEmpty()
-            Regex("^/watch/${Regex.escape(slug)}/(\\d+)/?$").find(path)?.groupValues?.get(1)?.toIntOrNull()
-        }.distinct().sorted()
-
-    private fun episodeCard(link: Element): EpisodeCard? {
-        val path = Uri.parse(link.absUrl("href")).path.orEmpty()
-        val match = Regex("^/watch/([^/]+)/(\\d+)/?$").find(path) ?: return null
-        if (match.groupValues[1] == "movie") return null
-        val image = link.selectFirst("img") ?: return null
-        val title = link.selectFirst("h3")?.text()?.takeIf { it.isNotBlank() } ?: image.attr("alt")
-        return EpisodeCard(match.groupValues[1], match.groupValues[2].toInt(), title, image.absUrl("src"))
+    /**
+     * Reads each page family the app depends on and says whether its parser
+     * still finds what it needs. Run it from Settings after the site moves or
+     * when screens come up empty. [origin] defaults to the current address.
+     */
+    suspend fun selfCheck(origin: String = Site.ORIGIN): List<SiteCheck> = withContext(Dispatchers.IO) {
+        suspend fun check(name: String, block: suspend () -> String): SiteCheck =
+            runCatching { block() }.fold({ SiteCheck(name, true, it) }, { SiteCheck(name, false, it.message ?: it.javaClass.simpleName) })
+        fun page(path: String) = (origin + path).let { parse(get(it), it) }
+        var sample: AnimeCard? = null
+        listOf(
+            check("Home") {
+                val home = WitAnimeParser.home(page("/"))
+                require(home.rows.isNotEmpty()) { "no rows found" }
+                sample = home.rows.flatMap { it.anime }.firstOrNull { !it.isMovie }
+                "${home.rows.size} rows, ${home.featured.size} featured"
+            },
+            check("Schedule") {
+                val week = WitAnimeParser.schedule(page("/schedule"))
+                require(week.any { it.isNotEmpty() }) { "no days found" }
+                if (sample == null) sample = week.flatten().firstOrNull()
+                "${week.sumOf { it.size }} anime on ${week.count { it.isNotEmpty() }} days"
+            },
+            check("Anime page") {
+                val card = sample ?: error("no anime to open (home and schedule failed)")
+                val details = WitAnimeParser.anime(page("/anime/${card.slug}"), card.slug, false)
+                require(details.title.isNotBlank()) { "no title on /anime/${card.slug}" }
+                require(details.episodes.isNotEmpty()) { "no episodes on /anime/${card.slug}" }
+                "${details.title}: ${details.episodes.size} episodes"
+            },
+            check("Browse") {
+                val cards = WitAnimeParser.browse(page("/browse"))
+                require(cards.isNotEmpty()) { "no results" }
+                "${cards.size} titles on page 1"
+            },
+            check("New episodes") {
+                val last = WitAnimeParser.latestEpisodeSitemap(get("$origin/sitemap.xml")) ?: error("no episode sitemap")
+                val releases = WitAnimeParser.releases(get(last))
+                require(releases.isNotEmpty()) { "episode sitemap is empty" }
+                "${releases.size} recent episodes"
+            }
+        )
     }
-
-    private fun animeCard(link: Element): AnimeCard? {
-        val url = link.absUrl("href")
-        val path = Uri.parse(url).path.orEmpty()
-        val match = Regex("^/(anime|movie)/([^/]+)/?$").find(path) ?: return null
-        if (!Site.isSite(url)) return null
-        val image = link.selectFirst("img") ?: return null
-        val title = link.selectFirst("h3")?.text()?.takeIf { it.isNotBlank() } ?: image.attr("alt")
-        val badge = link.select("div.rounded-md").firstOrNull()?.text()?.takeIf { it.length in 1..20 }
-        return AnimeCard(match.groupValues[2], title, image.absUrl("src"), match.groupValues[1] == "movie", badge)
-    }
-
-    private fun slugOf(url: String, kind: String): String? =
-        Regex("^/$kind/([^/]+)/?$").find(Uri.parse(url).path.orEmpty())?.groupValues?.get(1)
 
     private fun load(path: String): Document {
         val url = Site.ORIGIN + path
@@ -298,7 +224,4 @@ class WitAnimePages(private val userAgent: String) {
             return response.body.string()
         }
     }
-
-    @Suppress("unused")
-    private fun JSONArray.strings() = (0 until length()).map { getString(it) }
 }

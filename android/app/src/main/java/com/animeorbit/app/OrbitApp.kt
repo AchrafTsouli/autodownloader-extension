@@ -23,6 +23,8 @@ class OrbitApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything talks to the site: the saved address (Settings > Site).
+        com.animeorbit.app.site.Site.use(library.value.settings.siteOrigin)
         // Debug builds only: lets the PC inspect the app's WebViews (chrome://inspect).
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             android.webkit.WebView.setWebContentsDebuggingEnabled(true)

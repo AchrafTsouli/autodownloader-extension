@@ -153,12 +153,13 @@ class SessionEngine(context: Context) {
 
     /** 404 or 419 means the page's session expired: reload once and retry, like the site's player. */
     private suspend fun request(path: String, method: String): SiteResponse {
-        if (currentPage == null) openPage("${Site.ORIGIN}/")
+        // Also covers a changed site address: a page on the old address is reopened on the new one.
+        if (currentPage?.let(Site::isSite) != true) openPage("${Site.ORIGIN}/")
         withTimeout(45_000) { pageReady.await() }
         var response = webView.siteFetch(slot, path, method)
         if (response.status == 404 || response.status == 419) {
             Log.d(TAG, "$method $path -> ${response.status}, reloading the session page")
-            val page = currentPage ?: "${Site.ORIGIN}/"
+            val page = currentPage?.takeIf(Site::isSite) ?: "${Site.ORIGIN}/"
             currentPage = null
             openPage(page)
             response = webView.siteFetch(slot, path, method)

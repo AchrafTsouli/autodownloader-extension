@@ -11,7 +11,7 @@
 
     <application
         android:name=".OrbitApp"
-        android:label="Anime Orbit"
+        android:label="${appLabel}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
@@ -32,7 +32,7 @@
         <receiver
             android:name=".widget.OrbitWidgetReceiver"
             android:exported="true"
-            android:label="Anime Orbit">
+            android:label="${appLabel}">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

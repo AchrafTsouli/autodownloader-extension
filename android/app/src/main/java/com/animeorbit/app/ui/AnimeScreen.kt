@@ -174,7 +174,16 @@ private fun AnimeContent(app: OrbitApp, navigator: Navigator, details: AnimeDeta
                 if (follow != null) FollowEditor(app, details.slug, follow.status, follow.rating, follow.notes, follow.notify)
                 if (details.genres.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        details.genres.forEach { AssistChip(onClick = {}, label = { Text(it) }) }
+                        details.genres.forEach { genre ->
+                            // Opens Browse filtered by this genre, when the site's filter offers it.
+                            val value = com.animeorbit.app.site.BrowseOptions.genreValue(genre)
+                            AssistChip(enabled = value != null, onClick = {
+                                if (value != null) {
+                                    app.ui.showBrowse(com.animeorbit.app.site.BrowseFilters(movies = details.isMovie, genres = setOf(value)))
+                                    navigator.open(Route.Browse)
+                                }
+                            }, label = { Text(genre) })
+                        }
                     }
                 }
                 if (details.synopsis.isNotBlank()) {

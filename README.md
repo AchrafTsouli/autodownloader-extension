@@ -57,6 +57,26 @@ npm test
 
 The tests load the extension's scripts in Node sandboxes with stubbed browser APIs. They find files by name anywhere under `src/`.
 
+Android unit tests (playback rules, backups, site address, and the WitAnime parsers):
+
+```
+.\android\gradlew.bat -p android :app:testDebugUnitTest
+```
+
+The parser tests read pages saved from the site in `android/app/src/test/resources/witanime/` (scripts and styles stripped). When screens come up empty after a site change, save fresh copies of those pages and rerun the tests to see which parser broke. In the app, Settings › Site checks the live site the same way and lets you change its address.
+
+The extension's bundled schedule fallback is ignored after 120 days. To refresh it, save the site's `/schedule` page, update `snapshotGroups` in `src/shared/witanime-schedule.js`, and run `node tests/run-tests.js <saved page>` to confirm they match.
+
+## Android release signing
+
+The phone installs an update only if it is signed with the same key as the installed app. Release builds read that key from `android/keystore.properties` (not committed), which points to `C:/Users/<you>/.android/anime-orbit-release.keystore`. Keep a copy of that keystore somewhere safe: without it, the next update needs an export, uninstall and import. Debug builds install separately as "Orbit Debug" (`com.animeorbit.app.debug`), so testing never touches the real library.
+
+## Moving the library between the extension and the phone
+
+- Extension → phone: export a backup in the extension's Settings, then Import it in the app (Settings › Backup).
+- Phone → extension: in the app, Settings › Backup › Export for extension, then restore that file in the extension's Settings without "Replace".
+- Both directions add new titles and combine watched episodes for titles followed on both sides; the receiving side keeps its other details and settings. Movies stay on the phone (the extension follows anime only). The two sides must use the same site address.
+
 ## Notes for contributors
 
 - Paths in `manifest.json`, `chrome.scripting` calls and `chrome.runtime.getURL(...)` are relative to the extension root (for example `src/popup/popup.html`).

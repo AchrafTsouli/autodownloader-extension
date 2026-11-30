@@ -16,7 +16,7 @@ private val ARABIC = mapOf(
     "Continue watching" to "متابعة المشاهدة", "New for you" to "جديد لك", "Search anime and movies" to "ابحث عن أنمي أو فيلم", "Search movies" to "ابحث عن فيلم", "Search anime" to "ابحث عن أنمي",
     "Could not reach WitAnime" to "تعذر الاتصال بالموقع", "Retry" to "إعادة المحاولة", "Back" to "رجوع", "Cancel" to "إلغاء", "Save" to "حفظ", "Done" to "تم", "Clear" to "مسح", "Any" to "الكل",
     "Your library is empty" to "مكتبتك فارغة", "Open an anime and tap Follow to add it here." to "افتح أنمي وأضفه إلى مكتبتك.",
-    "Genres" to "التصنيفات", "Sort" to "الترتيب", "Year" to "السنة", "Status" to "الحالة", "Type" to "النوع", "Season" to "الموسم", "Country" to "البلد", "Version" to "النسخة", "Source" to "المصدر",
+    "Refresh" to "تحديث", "Genres" to "التصنيفات", "Sort" to "الترتيب", "Year" to "السنة", "Status" to "الحالة", "Type" to "النوع", "Season" to "الموسم", "Country" to "البلد", "Version" to "النسخة", "Source" to "المصدر",
     "Find a genre" to "ابحث عن تصنيف", "No results" to "لا توجد نتائج", "Try other words or fewer filters." to "جرّب كلمات أخرى أو قلّل التصفية.", "Search failed" to "تعذر البحث", "Search WitAnime" to "البحث في الموقع", "Try a shorter or different title." to "جرّب عنواناً أقصر أو مختلفاً.",
     "Seasons & related" to "المواسم والأعمال المرتبطة", "You may also like" to "قد يعجبك أيضاً", "Trailer" to "الإعلان", " Trailer" to " الإعلان", "＋ Follow" to "＋ إضافة إلى المكتبة",
     "Add to library" to "إضافة إلى المكتبة", "Move in library" to "تغيير حالة المشاهدة", "Remove from library" to "إزالة من المكتبة", "Rate" to "تقييم", "No rating" to "بلا تقييم", "Add note" to "إضافة ملاحظة", "Note" to "ملاحظة",

@@ -39,6 +39,8 @@ async function flushReleaseNotices() {
 async function scheduleCache() {
     const stored = (await chrome.storage.local.get(SCHEDULE_KEY))[SCHEDULE_KEY];
     if (stored) return stored;
+    // The bundled days only help while they are from the current season.
+    if (Date.now() - WITANIME_SCHEDULE_SNAPSHOT.capturedAt > WITANIME_SCHEDULE_SNAPSHOT_MAX_AGE) return {capturedAt:0,entries:{},source:'none yet',nextFetch:0};
     return {...WITANIME_SCHEDULE_SNAPSHOT,source:'saved WitAnime schedule',nextFetch:0};
 }
 function applySiteSchedule(item, cache) {
@@ -349,8 +351,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
                 const restored = validateOrbitBackup(message.backup);
                 const prefs=await chrome.storage.local.get(['autoDownloaderPrefs','animeOrbitPresets']);
                 const previous = {format:'anime-orbit',schema:1,list,settings:await orbitSettings(),preferences:prefs.autoDownloaderPrefs,presets:prefs.animeOrbitPresets};
-                const merged = message.replace ? restored.list : [...list,...restored.list.filter(i => !list.some(old => old.url === i.url))];
-                await chrome.storage.local.set({animeOrbitRecovery:previous,[WATCHLIST_KEY]:merged,[ORBIT_SETTINGS_KEY]:restored.settings,autoDownloaderPrefs:restored.preferences,animeOrbitPresets:restored.presets});
+                const merged = message.replace ? restored.list : mergeOrbitLibraries(list, restored.list).list;
+                const update = {animeOrbitRecovery:previous,[WATCHLIST_KEY]:merged};
+                // Settings, download preferences and presets come along only when replacing everything,
+                // and only from a backup that has them (the Android app's export carries the library alone).
+                if (message.replace && message.backup.settings) Object.assign(update, {[ORBIT_SETTINGS_KEY]:restored.settings,autoDownloaderPrefs:restored.preferences,animeOrbitPresets:restored.presets});
+                await chrome.storage.local.set(update);
                 return {ok:true,list:merged};
             }
             if (message.action === 'recover') {
