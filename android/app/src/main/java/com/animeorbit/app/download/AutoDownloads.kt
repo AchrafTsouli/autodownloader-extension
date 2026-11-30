@@ -33,11 +33,11 @@ object AutoDownloads {
     /** From the background: resolves streams with a WebView of its own, then hands them to the stream downloader. */
     suspend fun runHeadless(app: OrbitApp) {
         val settings = app.library.value.settings
-        if (app.library.value.pendingAuto.isEmpty() || !networkAllows(app, settings.autoDownloadWifiOnly)) return
+        if (!settings.autoDownload || settings.downloadMethod != "stream" || app.library.value.pendingAuto.isEmpty() || !networkAllows(app, settings.autoDownloadWifiOnly)) return
         val engine = withContext(Dispatchers.Main) { SessionEngine(app) }
         try {
             for (item in app.library.value.pendingAuto) {
-                val ok = runCatching { resolve(app, engine, item) }.getOrElse { Log.d("AnimeOrbit", "auto ${item.slug}/${item.number}: ${it.message}"); false }
+                val ok = runCatching { resolve(app, engine, item) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; Log.d("AnimeOrbit", "auto ${item.slug}/${item.number}: ${it.message}"); false }
                 if (ok) app.library.update { data -> data.copy(pendingAuto = data.pendingAuto - item) }
             }
         } finally {
@@ -49,20 +49,19 @@ object AutoDownloads {
     fun handToQueue(app: OrbitApp) {
         val settings = app.library.value.settings
         val pending = app.library.value.pendingAuto
-        if (pending.isEmpty() || !networkAllows(app, settings.autoDownloadWifiOnly)) return
-        app.downloads.add(pending.map { DownloadJob(EpisodeRef(it.slug, it.number), it.title, it.poster) })
+        if (!settings.autoDownload || pending.isEmpty() || !networkAllows(app, settings.autoDownloadWifiOnly)) return
+        app.downloads.add(pending.map { DownloadJob(EpisodeRef(it.slug, it.number), it.title, it.poster, automatic = true) })
         app.library.update { it.copy(pendingAuto = emptyList()) }
     }
 
     private suspend fun resolve(app: OrbitApp, engine: SessionEngine, item: PendingDownload): Boolean {
         val settings = app.library.value.settings
         val ref = EpisodeRef(item.slug, item.number)
-        val qualities = listOf(settings.quality) + listOf("FHD", "HD", "SD", "4K")
-        val servers = engine.sources(ref).filter { it.kind == "players" && it.label in SessionEngine.NATIVE_SERVERS }
-            .sortedBy { qualities.indexOf(it.quality).let { i -> if (i < 0) 99 else i } }
+        if (!settings.autoDownload || !networkAllows(app, settings.autoDownloadWifiOnly)) return false
+        val servers = com.animeorbit.app.player.PlaybackPolicy.ordered(engine.sources(ref).filter { it.kind == "players" && it.label in SessionEngine.NATIVE_SERVERS }, settings)
         for (server in servers) {
             val stream = engine.resolveStream(server.token, 25_000) ?: continue
-            app.downloads.enqueueStream(DownloadJob(ref, item.title, item.poster), stream, server.quality, server.label)
+            app.downloads.enqueueStream(DownloadJob(ref, item.title, item.poster, automatic = true), stream, server.quality, server.label)
             return true
         }
         return false

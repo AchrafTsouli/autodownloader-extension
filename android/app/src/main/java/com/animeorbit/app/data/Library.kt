@@ -21,6 +21,8 @@ data class FollowedAnime(
     val status: String = "Watching",
     val rating: Int = 0,
     val notes: String = "",
+    val favorite: Boolean = false,
+    val tags: List<String> = emptyList(),
     val knownEpisodes: List<Int> = emptyList(),
     val notify: Boolean = true,
     /** Episode where the anime was dropped or put on hold (shown in the library). */
@@ -62,10 +64,14 @@ data class DownloadRecord(
     val streamUrl: String = "",
     val headers: Map<String, String> = emptyMap(),
     val variant: Int = -1,
+    val audioTracks: List<Int> = emptyList(),
+    val subtitleTracks: List<Int> = emptyList(),
     val state: String = "",   // stream downloads: queued, downloading, done, failed
     val percent: Float = 0f,
     val bytes: Long = 0,
-    val error: String = ""
+    val error: String = "",
+    val unmeteredOnly: Boolean = false,
+    val automatic: Boolean = false
 ) {
     val isStream get() = kind == "stream"
 }
@@ -78,7 +84,7 @@ data class Settings(
     val downloadHosts: List<String> = listOf("workupload", "gofile", "mediafire", "send"),
     val autoNext: Boolean = true,
     val notifications: Boolean = true,
-    val skipSeconds: Int = 85,
+    val skipSeconds: Int = 90,
     val landscapePlayer: Boolean = true,
     /** Download new episodes of anime you are Watching as soon as they come out. */
     val autoDownload: Boolean = false,
@@ -93,11 +99,26 @@ data class Settings(
     val downloadConnections: Int = 32,
     /** Player picture enhancement: off, sharpen, strong, upscale (see ui/Enhance.kt). */
     val enhance: String = "sharpen",
-    val askedNotifications: Boolean = false
+    val askedNotifications: Boolean = false,
+    val watchedThreshold: Int = 85,
+    val qualityCeiling: Boolean = false,
+    val nextMode: String = "sequence",
+    val nextCountdown: Int = 5,
+    val seekSeconds: Int = 10,
+    val playbackSpeed: Float = 1f,
+    val resizeMode: String = "fit",
+    val subtitleSize: Float = 1f,
+    val subtitleBackground: Boolean = true,
+    val subtitleDelayMs: Long = 0,
+    val language: String = "en"
 )
 
 @Serializable
 data class PendingDownload(val slug: String, val number: Int, val title: String, val poster: String)
+
+@Serializable
+data class QueuedEpisode(val slug: String, val number: Int, val title: String, val poster: String,
+    val id: String, val automatic: Boolean = false, val error: String = "")
 
 @Serializable
 data class LibraryData(
@@ -112,7 +133,8 @@ data class LibraryData(
     /** Upload time of recent episodes ("slug/number"), from the site's newest-episodes sitemap. */
     val releases: Map<String, Long> = emptyMap(),
     /** New episodes waiting to be auto-downloaded the next time the app is open. */
-    val pendingAuto: List<PendingDownload> = emptyList()
+    val pendingAuto: List<PendingDownload> = emptyList(),
+    val queue: List<QueuedEpisode> = emptyList()
 ) {
     fun isWatched(ref: EpisodeRef) = (ref.number ?: 0) in watched[ref.slug].orEmpty()
     fun progressOf(ref: EpisodeRef) = progress[ref.key]
@@ -160,11 +182,14 @@ class Library(context: Context) {
     }
 
     fun saveProgress(ref: EpisodeRef, title: String, poster: String, positionMs: Long, durationMs: Long) = update { data ->
+        if (durationMs <= 0 || positionMs < 0) return@update data
+        val previous = data.progress[ref.key]
+        if (previous != null && kotlin.math.abs(previous.positionMs - positionMs) < 1_000 && previous.durationMs == durationMs) return@update data
         val entry = Progress(ref.key, ref.slug, ref.number ?: 0, title, poster, positionMs, durationMs)
         var next = data.copy(progress = (data.progress + (ref.key to entry)).entries
             .sortedByDescending { it.value.updatedAt }.take(300).associate { it.key to it.value })
         // Watched once 85 % of the episode has played, together with every earlier episode.
-        if (durationMs > 0 && positionMs >= durationMs * 0.85) next = withWatchedThrough(next, ref)
+        if (com.animeorbit.app.player.PlaybackPolicy.completed(positionMs, durationMs, data.settings.watchedThreshold)) next = withWatchedThrough(next, ref)
         next
     }
 
@@ -174,8 +199,8 @@ class Library(context: Context) {
     private fun withWatchedThrough(data: LibraryData, ref: EpisodeRef): LibraryData {
         val n = ref.number ?: 0
         // Use the anime's real episode numbers when known (a season may start at 13).
-        val earlier = data.follows[ref.slug]?.knownEpisodes?.filter { it < n }?.takeIf { it.isNotEmpty() } ?: (1 until n).toList()
-        return data.copy(watched = data.watched + (ref.slug to (data.watched[ref.slug].orEmpty() + earlier + n)))
+        val through = com.animeorbit.app.player.PlaybackPolicy.watchedThrough(data.follows[ref.slug]?.knownEpisodes.orEmpty(), n)
+        return data.copy(watched = data.watched + (ref.slug to (data.watched[ref.slug].orEmpty() + through)))
     }
 
     fun removeProgress(key: String) = update { it.copy(progress = it.progress - key) }
@@ -206,21 +231,40 @@ class Library(context: Context) {
         val watched = data.watched[slug].orEmpty()
         val stopped = if (status in setOf("Dropped", "On hold")) (watched.maxOrNull() ?: 0) else null
         var next = data.copy(follows = data.follows + (slug to item.copy(status = status, stoppedAt = stopped)))
-        if (markAllWatched && item.knownEpisodes.isNotEmpty()) {
-            next = next.copy(watched = next.watched + (slug to (watched + item.knownEpisodes)))
+        if (markAllWatched && (item.isMovie || item.knownEpisodes.isNotEmpty())) {
+            next = next.copy(watched = next.watched + (slug to (watched + if (item.isMovie) listOf(0) else item.knownEpisodes)))
         }
         next
     }
 
-    fun settings(change: (Settings) -> Settings) = update { it.copy(settings = change(it.settings)) }
+    fun settings(change: (Settings) -> Settings) = update { data ->
+        data.withSettings(change(data.settings))
+    }
 
     fun exportJson(): String = json.encodeToString(LibraryData.serializer(), value)
 
     fun replaceAll(data: LibraryData) = update { data }
 
-    private fun load(): LibraryData = runCatching {
-        if (file.exists()) json.decodeFromString(LibraryData.serializer(), file.readText()) else LibraryData()
-    }.getOrElse { LibraryData() }
+    fun saveRecovery() = synchronized(lock) { File(file.parentFile, "library-recovery.json").writeText(exportJson()) }
+    fun recover(): Boolean {
+        val recovery = File(file.parentFile, "library-recovery.json")
+        if (!recovery.exists()) return false
+        replaceAll(json.decodeFromString(LibraryData.serializer(), recovery.readText()))
+        return true
+    }
+
+    private fun load(): LibraryData {
+        if (!file.exists()) return LibraryData()
+        return runCatching {
+            val data = json.decodeFromString(LibraryData.serializer(), file.readText())
+            if (data.settings.skipSeconds == 85) data.copy(settings = data.settings.copy(skipSeconds = 90)) else data
+        }.getOrElse {
+            val damaged = File(file.parentFile, "library-damaged-${System.currentTimeMillis()}.json")
+            if (!file.renameTo(damaged)) { file.copyTo(damaged); file.delete() }
+            val backup = File(file.parentFile, "library-last-good.json")
+            runCatching { json.decodeFromString(LibraryData.serializer(), backup.readText()) }.getOrDefault(LibraryData())
+        }
+    }
 
     // Saving happens on a background thread so playback and scrolling never wait for the disk;
     // only the newest state is written when several changes arrive together.
@@ -234,6 +278,7 @@ class Library(context: Context) {
     private fun write(data: LibraryData) {
         val temp = File(file.parentFile, "library.json.tmp")
         temp.writeText(json.encodeToString(LibraryData.serializer(), data))
-        if (!temp.renameTo(file)) { file.delete(); temp.renameTo(file) }
+        if (file.exists()) file.copyTo(File(file.parentFile, "library-last-good.json"), overwrite = true)
+        java.nio.file.Files.move(temp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
     }
 }

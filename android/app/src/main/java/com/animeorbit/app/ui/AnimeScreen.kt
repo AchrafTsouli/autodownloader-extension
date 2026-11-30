@@ -106,7 +106,8 @@ private fun AnimeContent(app: OrbitApp, navigator: Navigator, details: AnimeDeta
     val context = LocalContext.current
     val follow = library.follows[details.slug]
     val watched = library.watched[details.slug].orEmpty()
-    val downloaded = library.downloads.filter { it.slug == details.slug }.map { it.number }.toSet()
+    var downloaded by remember(details.slug) { mutableStateOf<Set<Int>>(emptySet()) }
+    LaunchedEffect(details.slug, library.downloads) { downloaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.downloads.completedFor(details.slug).map { it.number }.toSet() } }
     val episodes = details.episodes
     var newestFirst by rememberSaveable { mutableStateOf(false) }
     var showSynopsis by remember { mutableStateOf(false) }
@@ -167,7 +168,7 @@ private fun AnimeContent(app: OrbitApp, navigator: Navigator, details: AnimeDeta
                         OutlinedButton(onClick = {
                             context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
                                 android.net.Uri.parse("https://www.youtube.com/watch?v=$id")))
-                        }) { Icon(Icons.Filled.Movie, null); Text(" Trailer") }
+                        }) { Icon(Icons.Filled.Movie, null); Text(uiText(" Trailer")) }
                     }
                 }
                 if (follow != null) FollowEditor(app, details.slug, follow.status, follow.rating, follow.notes, follow.notify)
@@ -220,7 +221,7 @@ private fun AnimeContent(app: OrbitApp, navigator: Navigator, details: AnimeDeta
                     onWatchedUpTo = { app.library.setWatched(details.slug, episodes.filter { e -> e <= number }, true) },
                     onDownload = { download(listOf(number)) })
             }
-            if (episodes.isEmpty()) item(span = full) { Text("No episodes listed yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            if (episodes.isEmpty()) item(span = full) { Text(uiText("No episodes listed yet."), color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
 
         if (details.recommended.isNotEmpty()) item(span = full) {
@@ -237,8 +238,8 @@ private fun AnimeContent(app: OrbitApp, navigator: Navigator, details: AnimeDeta
             onDismissRequest = { confirmDownload = null },
             title = { Text("Download ${if (details.isMovie) "this movie" else "${numbers.size} episodes"}?") },
             text = { Text("Files are saved to Movies/Anime Orbit/${details.title}. Quality: ${library.settings.quality} (lower if unavailable).") },
-            confirmButton = { TextButton(onClick = { download(numbers); confirmDownload = null }) { Text("Download") } },
-            dismissButton = { TextButton(onClick = { confirmDownload = null }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { download(numbers); confirmDownload = null }) { Text(uiText("Download")) } },
+            dismissButton = { TextButton(onClick = { confirmDownload = null }) { Text(uiText("Cancel")) } }
         )
     }
 }
@@ -270,7 +271,7 @@ private fun Header(details: AnimeDetails) {
 private fun LibraryButton(app: OrbitApp, details: AnimeDetails, status: String?) {
     var open by remember { mutableStateOf(false) }
     if (status != null) FilledTonalButton(onClick = { open = true }) { Icon(Icons.Filled.Check, null); Text(" $status") }
-    else OutlinedButton(onClick = { open = true }) { Text("＋ Follow") }
+    else OutlinedButton(onClick = { open = true }) { Text(uiText("＋ Follow")) }
     if (open) StatusDialog(details, status,
         onPick = { picked, markAll ->
             if (status == null) app.library.follow(details)
@@ -315,8 +316,8 @@ private fun StatusDialog(details: AnimeDetails, current: String?, onPick: (Strin
                 }
             }
         },
-        confirmButton = { onRemove?.let { TextButton(onClick = it) { Text("Remove from library", color = MaterialTheme.colorScheme.error) } } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        confirmButton = { onRemove?.let { TextButton(onClick = it) { Text(uiText("Remove from library"), color = MaterialTheme.colorScheme.error) } } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(uiText("Cancel")) } }
     )
 }
 
@@ -325,7 +326,11 @@ private fun StatusDialog(details: AnimeDetails, current: String?, onPick: (Strin
 private fun FollowEditor(app: OrbitApp, slug: String, status: String, rating: Int, notes: String, notify: Boolean) {
     var ratingMenu by remember { mutableStateOf(false) }
     var editingNotes by remember { mutableStateOf(false) }
+    val follow = app.library.value.follows[slug]
+    var editingTags by remember { mutableStateOf(false) }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = follow?.favorite == true, onClick = { app.library.editFollow(slug) { it.copy(favorite = !it.favorite) } }, label = { Text(tr(app, "Favorite", "المفضلة")) })
+        AssistChip(onClick = { editingTags = true }, label = { Text(follow?.tags?.joinToString(", ")?.takeIf { it.isNotEmpty() } ?: tr(app, "Tags", "الوسوم")) })
         Box {
             AssistChip(onClick = { ratingMenu = true }, label = { Text(if (rating > 0) "★ $rating/10" else "Rate") },
                 leadingIcon = { Icon(Icons.Filled.Star, null, Modifier.size(16.dp)) })
@@ -338,15 +343,22 @@ private fun FollowEditor(app: OrbitApp, slug: String, status: String, rating: In
             label = { Text(if (notify) "Alerts on" else "Alerts off") })
         AssistChip(onClick = { editingNotes = true }, label = { Text(if (notes.isBlank()) "Add note" else "Note") })
     }
+    if (editingTags) {
+        var text by remember { mutableStateOf(follow?.tags?.joinToString(", ").orEmpty()) }
+        AlertDialog(onDismissRequest = { editingTags = false }, title = { Text(tr(app, "Tags separated by commas", "وسوم مفصولة بفواصل")) },
+            text = { OutlinedTextField(text, { text = it.take(800) }) },
+            confirmButton = { TextButton(onClick = { app.library.editFollow(slug) { it.copy(tags = text.split(',', '،').map { tag -> tag.trim().take(40) }.filter { tag -> tag.isNotEmpty() }.distinct().take(20)) }; editingTags = false }) { Text(tr(app, "Save", "حفظ")) } },
+            dismissButton = { TextButton(onClick = { editingTags = false }) { Text(tr(app, "Cancel", "إلغاء")) } })
+    }
     if (notes.isNotBlank()) Text(notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (editingNotes) {
         var text by remember { mutableStateOf(notes) }
         AlertDialog(
             onDismissRequest = { editingNotes = false },
-            title = { Text("Note") },
+            title = { Text(uiText("Note")) },
             text = { OutlinedTextField(value = text, onValueChange = { text = it.take(2000) }, minLines = 3) },
-            confirmButton = { TextButton(onClick = { app.library.editFollow(slug) { it.copy(notes = text.trim()) }; editingNotes = false }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { editingNotes = false }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { app.library.editFollow(slug) { it.copy(notes = text.trim()) }; editingNotes = false }) { Text(uiText("Save")) } },
+            dismissButton = { TextButton(onClick = { editingNotes = false }) { Text(uiText("Cancel")) } }
         )
     }
 }
@@ -373,14 +385,14 @@ private fun EpisodeCell(
                 color = if (isWatched) colors.onSurfaceVariant else colors.onSurface)
             if (isWatched) Icon(Icons.Filled.Check, "Watched", Modifier.align(Alignment.TopStart).padding(3.dp).size(13.dp), tint = colors.primary)
             if (number in downloaded) Icon(Icons.Filled.DownloadDone, "Downloaded", Modifier.align(Alignment.TopEnd).padding(3.dp).size(12.dp), tint = colors.secondary)
-            if (progress in 0.02f..0.85f && !isWatched) {
+            if (progress in 0.02f..0.98f && !isWatched) {
                 Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress).height(3.dp).background(colors.primary))
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(if (isWatched) "Mark unwatched" else "Mark watched") }, onClick = { onWatched(!isWatched); menu = false })
             DropdownMenuItem(text = { Text("Mark watched up to $number") }, onClick = { onWatchedUpTo(); menu = false })
-            DropdownMenuItem(text = { Text("Download") }, onClick = { onDownload(); menu = false })
+            DropdownMenuItem(text = { Text(uiText("Download")) }, onClick = { onDownload(); menu = false })
         }
     }
 }

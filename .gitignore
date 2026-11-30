@@ -10,3 +10,6 @@ docs/screenshots/
 node_modules/
 .DS_Store
 Thumbs.db
+
+# Local phone-test backups of personal library data
+output/

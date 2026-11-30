@@ -2,6 +2,8 @@
 
 A Chromium extension (Chrome, Edge, Brave) for WitAnime. It follows seasonal anime, sends new-episode alerts, tracks what you watch, and downloads episodes from WitAnime's file hosts.
 
+The native Android app lives in `android/`. Its player, offline downloads, library and reliability changes are described in [Android 1.1](docs/ANDROID-1.1.md), including build commands and device checks. Use the optimized release APK for everyday viewing.
+
 ## Install (unpacked)
 
 1. Open `chrome://extensions` (or `edge://extensions`, `brave://extensions`).

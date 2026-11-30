@@ -48,6 +48,7 @@ import com.animeorbit.app.data.DownloadRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
@@ -61,6 +62,7 @@ import kotlin.coroutines.cancellation.CancellationException
 @OptIn(UnstableApi::class)
 object StreamStore {
     @Volatile private var cache: SimpleCache? = null
+    val downloadLock = kotlinx.coroutines.sync.Mutex()
 
     /**
      * One client for every download: keeps up to 48 connections alive, so
@@ -78,15 +80,17 @@ object StreamStore {
             .also { cache = it }
     }
 
-    fun dataSource(context: Context, record: DownloadRecord, userAgent: String): CacheDataSource.Factory {
+    fun dataSource(context: Context, record: DownloadRecord, userAgent: String, offline: Boolean = false): CacheDataSource.Factory {
         val http = OkHttpDataSource.Factory(httpClient).setUserAgent(userAgent).setDefaultRequestProperties(record.headers)
-        return CacheDataSource.Factory().setCache(cache(context)).setUpstreamDataSourceFactory(http)
+        return CacheDataSource.Factory().setCache(cache(context)).setUpstreamDataSourceFactory(if (offline) null else http)
     }
 
     fun mediaItem(record: DownloadRecord): MediaItem = MediaItem.Builder()
         .setUri(record.streamUrl)
-        .setMimeType(MimeTypes.APPLICATION_M3U8)
-        .apply { if (record.variant >= 0) setStreamKeys(listOf(StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_VARIANT, record.variant))) }
+        .setMimeType(if (record.streamUrl.substringBefore('?').endsWith(".mp4", true)) MimeTypes.VIDEO_MP4 else MimeTypes.APPLICATION_M3U8)
+        .apply { if (record.variant >= 0) setStreamKeys(listOf(StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_VARIANT, record.variant)) +
+            record.audioTracks.map { StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_AUDIO, it) } +
+            record.subtitleTracks.map { StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_SUBTITLE, it) }) }
         .build()
 
     fun remove(context: Context, record: DownloadRecord, userAgent: String) {
@@ -94,14 +98,17 @@ object StreamStore {
     }
 
     fun enqueue(context: Context, recordId: Long) {
+        val record = (context.applicationContext as OrbitApp).library.value.downloads.firstOrNull { it.id == recordId } ?: return
         val request = OneTimeWorkRequestBuilder<StreamDownloadWorker>()
             .setInputData(workDataOf(StreamDownloadWorker.KEY_ID to recordId))
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(if (record.unmeteredOnly) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
             .addTag(tag(recordId))
+            .apply { if (record.automatic) addTag("orbit-automatic") }
             .build()
-        // One at a time, in the order they were asked for.
-        WorkManager.getInstance(context).enqueueUniqueWork("stream-downloads", ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+        // Independent durable work: canceling one episode must not cancel its successors.
+        // A process-wide mutex serializes actual transfers without WorkManager dependency chains.
+        WorkManager.getInstance(context).enqueueUniqueWork("stream-$recordId", ExistingWorkPolicy.KEEP, request)
     }
 
     fun cancel(context: Context, recordId: Long) = WorkManager.getInstance(context).cancelAllWorkByTag(tag(recordId))
@@ -119,13 +126,24 @@ object StreamStore {
 @OptIn(UnstableApi::class)
 class StreamDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        val waitingId = inputData.getLong(KEY_ID, 0)
+        val waiting = (applicationContext as OrbitApp).library.value.downloads.firstOrNull { it.id == waitingId } ?: return Result.success()
+        if (waiting.state == "done") return Result.success()
+        // Pending transfers can wait longer than a normal worker's execution limit.
+        // Foreground status keeps their durable work alive while the mutex is occupied.
+        setForeground(foreground(waiting, 0, waiting = true))
+        return StreamStore.downloadLock.withLock {
         val app = applicationContext as OrbitApp
         val id = inputData.getLong(KEY_ID, 0)
-        var record = app.library.value.downloads.firstOrNull { it.id == id } ?: return Result.success()
-        if (record.state == "done") return Result.success()
+        var record = app.library.value.downloads.firstOrNull { it.id == id } ?: return@withLock Result.success()
+        if (record.state == "done") return@withLock Result.success()
+        if (record.automatic && !app.library.value.settings.autoDownload) {
+            app.library.editDownload(id) { it.copy(state = "failed", error = "Automatic downloads disabled") }
+            return@withLock Result.success()
+        }
         setForeground(foreground(record, 0))
         app.library.editDownload(id) { it.copy(state = "downloading", error = "") }
-        return try {
+        try {
             downloadParallel(app, record)
             app.library.editDownload(id) { it.copy(state = "done", percent = 100f) }
             Result.success()
@@ -136,8 +154,11 @@ class StreamDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             app.library.editDownload(id) {
                 it.copy(state = if (retry) "queued" else "failed", error = error.message ?: error.javaClass.simpleName)
             }
-            if (retry) Result.retry() else Result.failure()
+            // A retained failure must not cancel every later episode in the chain.
+            if (retry) Result.retry() else Result.success()
         }
+    }
+
     }
 
     /**
@@ -149,6 +170,17 @@ class StreamDownloadWorker(context: Context, params: WorkerParameters) : Corouti
      */
     private suspend fun downloadParallel(app: OrbitApp, start: DownloadRecord) = withContext(Dispatchers.IO) {
         val factory = StreamStore.dataSource(applicationContext, start, app.userAgent)
+        if (start.streamUrl.substringBefore('?').endsWith(".mp4", true)) {
+            var lastUpdate = 0L
+            runInterruptible { CacheWriter(factory.createDataSource(), DataSpec(Uri.parse(start.streamUrl)), null) { length, cached, _ ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastUpdate < 750 && cached != length) return@CacheWriter
+                lastUpdate = now
+                val percent = if (length > 0) (cached * 100 / length).toInt() else 0
+                app.library.editDownload(start.id) { it.copy(percent = percent.toFloat(), bytes = cached) }
+            }.cache() }
+            return@withContext
+        }
         val parser = HlsPlaylistParser()
         // Playlists are read through the cache, which also saves them for offline playback.
         val masterUri = Uri.parse(start.streamUrl)
@@ -170,20 +202,40 @@ class StreamDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         fun add(uri: Uri, offset: Long = 0, length: Long = C.LENGTH_UNSET.toLong()) {
             specs.getOrPut("$uri@$offset") { DataSpec.Builder().setUri(uri).setPosition(offset).setLength(length).build() }
         }
-        for (segment in media.segments) {
-            segment.initializationSegment?.let { init -> add(UriUtil.resolveToUri(media.baseUri, init.url), init.byteRangeOffset, init.byteRangeLength) }
-            segment.fullSegmentEncryptionKeyUri?.let { add(UriUtil.resolveToUri(media.baseUri, it)) }
-            add(UriUtil.resolveToUri(media.baseUri, segment.url), segment.byteRangeOffset, segment.byteRangeLength)
+        fun addPlaylist(playlist: HlsMediaPlaylist) {
+            require(playlist.hasEndTag && playlist.segments.isNotEmpty()) { "Only complete episode streams can be saved offline" }
+            for (segment in playlist.segments) {
+                segment.initializationSegment?.let { init -> add(UriUtil.resolveToUri(playlist.baseUri, init.url), init.byteRangeOffset, init.byteRangeLength) }
+                segment.fullSegmentEncryptionKeyUri?.let { add(UriUtil.resolveToUri(playlist.baseUri, it)) }
+                add(UriUtil.resolveToUri(playlist.baseUri, segment.url), segment.byteRangeOffset, segment.byteRangeLength)
+            }
+        }
+        addPlaylist(media)
+        if (top is HlsMultivariantPlaylist && record.variant in top.variants.indices) {
+            val chosen = top.variants[record.variant]
+            val audio = top.audios.indices.filter { top.audios[it].groupId == chosen.audioGroupId && top.audios[it].url != null }
+            val subtitles = top.subtitles.indices.filter { top.subtitles[it].groupId == chosen.subtitleGroupId && top.subtitles[it].url != null }
+            app.library.editDownload(record.id) { it.copy(audioTracks = audio, subtitleTracks = subtitles) }
+            val playlists = audio.mapNotNull { top.audios[it].url } + subtitles.mapNotNull { top.subtitles[it].url }
+            for (uri in playlists.distinct()) {
+                val rendition = ParsingLoadable.load(factory.createDataSource(), parser, uri, C.DATA_TYPE_MANIFEST) as? HlsMediaPlaylist
+                    ?: error("The audio/subtitle playlist could not be saved")
+                addPlaylist(rendition)
+            }
         }
         val total = specs.size
         val done = AtomicInteger(0)
         val bytes = AtomicLong(start.bytes) // continues the count after a retry
-        var lastPercent = -1
+        val lastPercent = AtomicInteger(-1)
         val gate = Semaphore(app.library.value.settings.downloadConnections.coerceIn(1, 48))
         coroutineScope {
-            specs.values.map { spec ->
+            val pending = java.util.concurrent.ConcurrentLinkedQueue(specs.values)
+            List(minOf(total, app.library.value.settings.downloadConnections.coerceIn(1, 48))) { worker ->
                 async {
-                    gate.withPermit {
+                    while (true) {
+                        if (worker >= 2 && com.animeorbit.app.player.PlaybackLoad.active) return@async
+                        val spec = pending.poll() ?: break
+                        gate.withPermit {
                         // A slow segment is retried (already-saved bytes are kept) before the job gives up.
                         var attempt = 0
                         while (true) {
@@ -198,10 +250,11 @@ class StreamDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                             }
                         }
                         val percent = done.incrementAndGet() * 100 / total
-                        if (percent != lastPercent) {
-                            lastPercent = percent
+                        val previous = lastPercent.getAndUpdate { old -> maxOf(old, percent) }
+                        if (percent > previous) {
                             app.library.editDownload(record.id) { it.copy(percent = percent.toFloat(), bytes = bytes.get()) }
                             setForegroundAsync(foreground(record, percent))
+                        }
                         }
                     }
                 }
@@ -218,12 +271,13 @@ class StreamDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         }
     }
 
-    private fun foreground(record: DownloadRecord, percent: Int): ForegroundInfo {
+    private fun foreground(record: DownloadRecord, percent: Int, waiting: Boolean = false): ForegroundInfo {
         val label = record.title + if (record.number > 0) " · ${record.number}" else ""
         val notification = NotificationCompat.Builder(applicationContext, StreamStore.CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(label)
-            .setContentText("Downloading · $percent%")
+            .setContentText(if (waiting) "Waiting to download" else "Downloading · $percent%")
+            .setGroup("orbit-downloads")
             .setProgress(100, percent, percent == 0)
             .setOngoing(true)
             .setSilent(true)

@@ -1,6 +1,7 @@
 package com.animeorbit.app
 
 import android.app.Application
+import kotlinx.coroutines.launch
 import android.webkit.WebSettings
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -29,6 +30,7 @@ class OrbitApp : Application(), SingletonImageLoader.Factory {
         ReleaseCheckWorker.createChannel(this)
         StreamStore.createChannel(this)
         ReleaseCheckWorker.schedule(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch { downloads.reconcile() }
     }
 
     /** Posters fade in instead of popping. */

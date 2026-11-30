@@ -79,18 +79,24 @@ private fun autoClickScript(host: String): String = """
  */
 @Composable
 fun DownloadSheet(queue: DownloadQueue, library: Library, userAgent: String, engine: SessionEngine) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val jobs by queue.jobs.collectAsState()
-    val job = jobs.firstOrNull() ?: return
+    val job = jobs.firstOrNull { it.error.isEmpty() } ?: return
     var status by remember { mutableStateOf("Preparing…") }
     var expanded by remember { mutableStateOf(false) }
     val controller = remember { DownloadPageController() }
 
     LaunchedEffect(job.id) {
         expanded = false
+        if (job.automatic && !library.value.settings.autoDownload) return@LaunchedEffect
+        while (job.automatic && !AutoDownloads.networkAllows(context, library.value.settings.autoDownloadWifiOnly)) {
+            status = "Waiting for an unmetered network…"; kotlinx.coroutines.delay(5_000)
+        }
         val result = runCatching { controller.resolve(job, queue, library, userAgent, engine) { status = it; if (it.contains("needs you")) expanded = true } }
+        result.exceptionOrNull()?.let { if (it is kotlinx.coroutines.CancellationException) throw it }
         status = result.exceptionOrNull()?.let { "Failed: ${it.message}" } ?: "Started"
         Log.d(TAG, "download ${job.ref.key}: $status")
-        queue.finish(job)
+        if (result.isSuccess) queue.finish(job) else queue.fail(job, result.exceptionOrNull()?.message ?: "Could not resolve this download")
     }
 
     Card(
@@ -111,6 +117,7 @@ fun DownloadSheet(queue: DownloadQueue, library: Library, userAgent: String, eng
             }
             AndroidView(
                 factory = { context -> controller.create(context) },
+                onRelease = { controller.release() },
                 modifier = Modifier.fillMaxWidth().height(if (expanded) 420.dp else 1.dp).clip(RoundedCornerShape(8.dp))
             )
         }
@@ -123,6 +130,11 @@ private class DownloadPageController {
     private var fileStarted = CompletableDeferred<FileStart>()
     private var currentHost = ""
     private val slot = newSlot()
+    private val children = mutableSetOf<WebView>()
+    fun release() {
+        children.forEach { it.stopLoading(); it.destroy() }; children.clear()
+        if (::webView.isInitialized) { webView.stopLoading(); webView.destroy() }
+    }
 
     data class FileStart(val url: String, val userAgent: String, val contentDisposition: String?, val mimeType: String?, val referer: String?)
 
@@ -158,12 +170,16 @@ private class DownloadPageController {
         webView.webChromeClient = object : android.webkit.WebChromeClient() {
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
                 val child = WebView(view.context)
-                child.setDownloadListener(listener)
+                children += child
+                child.setDownloadListener { url, ua, disposition, mime, length ->
+                    listener.onDownloadStart(url, ua, disposition, mime, length)
+                    child.post { if (children.remove(child)) child.destroy() }
+                }
                 child.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(childView: WebView, request: WebResourceRequest): Boolean {
                         val host = request.url.host.orEmpty()
                         if (ALLOWED_HOSTS.any { host == it || host.endsWith(".$it") }) webView.loadUrl(request.url.toString())
-                        childView.post { childView.destroy() }
+                        childView.post { if (children.remove(childView)) childView.destroy() }
                         return true
                     }
                 }
@@ -182,11 +198,10 @@ private class DownloadPageController {
         // Preferred: save the stream the player uses (no host pages, captchas or zips).
         if (settings.downloadMethod == "stream") {
             report("Finding the video stream…")
-            val players = runCatching { engine.sources(job.ref) }.getOrDefault(emptyList())
+            val players = runCatching { engine.sources(job.ref) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList())
                 .filter { it.kind == "players" && it.label in SessionEngine.NATIVE_SERVERS }
-            val qualities = listOf(settings.quality) + listOf("FHD", "HD", "SD", "4K")
-            for (server in players.sortedBy { qualities.indexOf(it.quality).let { i -> if (i < 0) 99 else i } }) {
-                val stream = runCatching { engine.resolveStream(server.token, 20_000) }.getOrNull() ?: continue
+            for (server in com.animeorbit.app.player.PlaybackPolicy.ordered(players, settings)) {
+                val stream = runCatching { engine.resolveStream(server.token, 20_000) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull() ?: continue
                 queue.enqueueStream(job, stream, server.quality, server.label)
                 return
             }
@@ -195,6 +210,7 @@ private class DownloadPageController {
         val tried = mutableSetOf<String>()
         var lastError = "No download host worked"
         repeat(4) {
+            if (job.automatic) require(library.value.settings.autoDownload) { "Automatic downloads disabled" }
             report("Opening the episode page…")
             load(Site.ORIGIN + job.ref.path)
             val response = webView.siteFetch(slot, "${job.ref.path}/sources", "POST")
@@ -229,7 +245,7 @@ private class DownloadPageController {
     /** Preferred quality first, then lower ones; hosts in the user's order; Send (manual) last. */
     private fun choose(sources: List<SiteSource>, quality: String, hostOrder: List<String>, tried: Set<String>): SiteSource? {
         val qualities = listOf(quality) + listOf("FHD", "HD", "SD", "4K").filter { it != quality }
-        val candidates = sources.filter { it.token !in tried }
+        val candidates = sources.filter { it.token !in tried && it.label in setOf("mediafire", "workupload", "gofile", "send", "mp4upload", "hexload", "wtsrv", "kuhaku", "mega4upload", "drive") }
         for (q in qualities) {
             val atQuality = candidates.filter { it.quality == q }
             val pick = atQuality.sortedBy { source -> hostOrder.indexOf(source.label).let { if (it < 0) 50 else it } + if (source.label == "send") 100 else 0 }

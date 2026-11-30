@@ -122,10 +122,10 @@ fun <T> Loader(
         current != null -> content(current) { attempt++ }
         error != null -> Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
-            Text("Could not reach WitAnime", style = MaterialTheme.typography.titleMedium)
+            Text(uiText("Could not reach WitAnime"), style = MaterialTheme.typography.titleMedium)
             Text(error.orEmpty(), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 8.dp))
-            Button(onClick = { attempt++ }) { Text("Retry") }
+            Button(onClick = { attempt++ }) { Text(uiText("Retry")) }
         }
         else -> placeholder()
     }

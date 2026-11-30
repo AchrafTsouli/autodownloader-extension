@@ -118,14 +118,14 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
                     Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(app.ui.searchQuery.ifBlank { "Search anime and movies" }, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(start = 12.dp).weight(1f), maxLines = 1)
-                    Text("Anime Orbit", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(uiText("Anime Orbit"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                 }
             }
 
             // Continue watching: episodes started but not finished, newest first.
-            val resume = library.progress.values.filter { it.fraction in 0.02f..0.85f }.sortedByDescending { it.updatedAt }.take(15)
+            val resume = library.progress.values.filter { it.fraction >= 0.02f && it.positionMs < it.durationMs && !library.isWatched(it.ref) }.sortedByDescending { it.updatedAt }.take(15)
             if (resume.isNotEmpty()) {
-                item { SectionTitle("Continue watching", trailing = { Text("swipe ↓ to remove", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }) }
+                item { SectionTitle("Continue watching", trailing = { Text(uiText("swipe ↓ to remove"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(resume, key = { it.key }) { p ->
@@ -193,7 +193,7 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
                                     app.ui.filters = com.animeorbit.app.site.BrowseFilters(movies = true, sort = "Most Viewed")
                                     app.ui.results.clear(); app.ui.page = 0; app.ui.endReached = false; app.ui.loadedFor = null
                                     navigator.open(Route.Browse)
-                                }) { Text("See all") }
+                                }) { Text(uiText("See all")) }
                             }) else null)
                         }
                         item(key = "row-${row.title}") {
@@ -218,9 +218,9 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
                 error == null -> items(3) { Column { SectionTitle(" "); PosterRowPlaceholder() } }
                 else -> item {
                     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Could not reach WitAnime", style = MaterialTheme.typography.titleMedium)
+                        Text(uiText("Could not reach WitAnime"), style = MaterialTheme.typography.titleMedium)
                         Text(error.orEmpty(), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        androidx.compose.material3.Button(onClick = { attempt++ }, modifier = Modifier.padding(top = 12.dp)) { Text("Retry") }
+                        androidx.compose.material3.Button(onClick = { attempt++ }, modifier = Modifier.padding(top = 12.dp)) { Text(uiText("Retry")) }
                     }
                 }
             }
@@ -232,7 +232,9 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
 @Composable
 private fun FeaturedPager(data: HomeData, navigator: Navigator) {
     val pager = rememberPagerState { data.featured.size }
-    LaunchedEffect(pager) {
+    val covered by LocalCovered.current
+    LaunchedEffect(pager, covered) {
+        if (covered) return@LaunchedEffect
         while (true) {
             delay(6_000)
             if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % data.featured.size)

@@ -58,6 +58,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -100,7 +101,7 @@ fun ScheduleScreen(app: OrbitApp, navigator: Navigator) {
     // Today first, then the rest of the week in order.
     val order = remember(today) { (0..6).map { (today + it) % 7 } }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Text("Schedule", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+        Text(uiText("Schedule"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
         Loader(key = "schedule", load = { cachedSchedule ?: app.pages.schedule().also { cachedSchedule = it } },
             placeholder = { PosterGridPlaceholder() }) { week, _ ->
             val pager = rememberPagerState(initialPage = app.ui.scheduleDay.coerceIn(0, 6).takeIf { app.ui.scheduleDay >= 0 } ?: 0) { 7 }
@@ -198,7 +199,7 @@ fun BrowseScreen(app: OrbitApp, navigator: Navigator) {
             when {
                 memory.results.isEmpty() && loading -> PosterGridPlaceholder()
                 memory.results.isEmpty() && error != null -> EmptyState(Icons.Filled.SearchOff, "Could not reach WitAnime", error.orEmpty()) {
-                    Button(onClick = { scope.launch { loadNext() } }) { Text("Retry") }
+                    Button(onClick = { scope.launch { loadNext() } }) { Text(uiText("Retry")) }
                 }
                 memory.results.isEmpty() && memory.endReached -> EmptyState(Icons.Filled.SearchOff, "No results", "Try other words or fewer filters.")
                 else -> LazyVerticalGrid(
@@ -237,7 +238,7 @@ private fun FilterBar(filters: BrowseFilters, onChange: (BrowseFilters) -> Unit)
         modifier = Modifier.padding(bottom = 4.dp)) {
         if (filters.activeCount > 0) item {
             FilterChip(selected = false, onClick = { onChange(BrowseFilters(movies = filters.movies, search = filters.search)) },
-                label = { Text("Clear") }, leadingIcon = { Icon(Icons.Filled.Clear, null, Modifier.size(16.dp)) })
+                label = { Text(uiText("Clear")) }, leadingIcon = { Icon(Icons.Filled.Clear, null, Modifier.size(16.dp)) })
         }
         item { MenuPill("Sort", BrowseOptions.sorts[filters.sort]?.takeIf { filters.sort != "A-Z" }, BrowseOptions.sorts) { onChange(filters.copy(sort = it ?: "A-Z")) } }
         item {
@@ -277,7 +278,7 @@ private fun MenuPill(name: String, selectedLabel: String?, options: Map<String, 
             trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) })
         androidx.compose.material3.DropdownMenu(expanded = open, onDismissRequest = { open = false },
             modifier = Modifier.heightIn(max = 380.dp)) {
-            androidx.compose.material3.DropdownMenuItem(text = { Text("Any", color = MaterialTheme.colorScheme.onSurfaceVariant) },
+            androidx.compose.material3.DropdownMenuItem(text = { Text(uiText("Any"), color = MaterialTheme.colorScheme.onSurfaceVariant) },
                 onClick = { open = false; onPick(null) })
             options.forEach { (value, label) ->
                 androidx.compose.material3.DropdownMenuItem(
@@ -299,11 +300,11 @@ private fun GenreSheet(initial: Set<String>, onApply: (Set<String>) -> Unit) {
     var find by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Genres", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { picked = emptySet() }) { Text("Clear") }
+            Text(uiText("Genres"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = { picked = emptySet() }) { Text(uiText("Clear")) }
             Button(onClick = { onApply(picked) }) { Text(if (picked.isEmpty()) "Done" else "Show (${picked.size})") }
         }
-        OutlinedTextField(value = find, onValueChange = { find = it }, singleLine = true, placeholder = { Text("Find a genre") },
+        OutlinedTextField(value = find, onValueChange = { find = it }, singleLine = true, placeholder = { Text(uiText("Find a genre")) },
             leadingIcon = { Icon(Icons.Filled.Search, null) }, shape = RoundedCornerShape(24.dp),
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
         val shown = BrowseOptions.genres.filter { (value, label) ->
@@ -343,23 +344,39 @@ private fun CardGrid(cards: List<AnimeCard>, followed: Set<String>, navigator: N
 fun LibraryScreen(app: OrbitApp, navigator: Navigator) {
     val library by rememberLibrary(app) { it }
     val filter = app.ui.libraryFilter
-    val items by remember(library, filter) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var favoriteOnly by rememberSaveable { mutableStateOf(false) }
+    var sort by rememberSaveable { mutableStateOf("Unwatched") }
+    var history by remember { mutableStateOf(false) }
+    val items by remember(library, filter, query, favoriteOnly, sort) {
         derivedStateOf {
-            library.follows.values.filter { filter == "All" || it.status == filter }
-                .sortedWith(compareByDescending<FollowedAnime> { f -> f.knownEpisodes.count { it !in library.watched[f.slug].orEmpty() } }
-                    .thenBy { it.title })
+            library.follows.values.filter { f -> (filter == "All" || f.status == filter) && (!favoriteOnly || f.favorite) &&
+                    (query.isBlank() || f.title.contains(query, true) || f.tags.any { it.contains(query, true) }) }
+                .sortedWith(when (sort) {
+                    "Title" -> compareBy<FollowedAnime> { it.title.lowercase() }
+                    "Rating" -> compareByDescending<FollowedAnime> { it.rating }.thenBy { it.title }
+                    "Recent" -> compareByDescending<FollowedAnime> { f -> library.progress.values.filter { it.slug == f.slug }.maxOfOrNull { it.updatedAt } ?: f.addedAt }
+                    else -> compareByDescending<FollowedAnime> { f -> f.knownEpisodes.count { it !in library.watched[f.slug].orEmpty() } }.thenBy { it.title }
+                })
         }
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Library", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(uiText("Library"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             IconButton(onClick = { navigator.open(Route.Settings) }) { Icon(Icons.Filled.Settings, "Settings") }
         }
+        OutlinedTextField(query, { query = it }, placeholder = { Text(tr(app, "Search titles or tags", "ابحث بالعناوين أو الوسوم")) },
+            singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(favoriteOnly, { favoriteOnly = !favoriteOnly }, { Text(tr(app, "Favorites", "المفضلة")) })
+            TextButton(onClick = { history = true }) { Text(tr(app, "Watch history", "سجل المشاهدة")) }
+        }
+        ChoiceRow(listOf("Unwatched", "Title", "Rating", "Recent"), sort, { it }) { sort = it }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf("All") + STATUSES) { status ->
                 val count = if (status == "All") library.follows.size else library.follows.values.count { it.status == status }
-                FilterChip(selected = filter == status, onClick = { app.ui.libraryFilter = status }, label = { Text("$status · $count") })
+                FilterChip(selected = filter == status, onClick = { app.ui.libraryFilter = status }, label = { Text(uiText(status) + " · $count") })
             }
         }
         if (items.isEmpty()) {
@@ -370,6 +387,16 @@ fun LibraryScreen(app: OrbitApp, navigator: Navigator) {
             items(items, key = { it.slug }) { f -> LibraryCard(f, library) { navigator.open(Route.Anime(f.slug, f.isMovie, f.title, f.poster)) } }
         }
     }
+    if (history) androidx.compose.material3.AlertDialog(onDismissRequest = { history = false }, title = { Text(tr(app, "Recent viewing history", "سجل المشاهدة الأخير")) }, text = {
+        LazyColumn(Modifier.heightIn(max = 400.dp)) {
+            items(library.progress.values.sortedByDescending { it.updatedAt }, key = { it.key }) { entry ->
+                TextButton(onClick = { history = false; navigator.open(Route.Player(entry.ref, entry.title, entry.poster)) }) {
+                    Text(entry.title + (if (entry.number > 0) " · E${entry.number}" else "") + "\n" +
+                        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(entry.updatedAt)))
+                }
+            }
+        }
+    }, confirmButton = { TextButton(onClick = { history = false }) { Text(tr(app, "Done", "تم")) } })
 }
 
 /** Watching shows progress, Dropped / On hold where you stopped, Completed and Planning stay plain. */
@@ -446,7 +473,7 @@ fun SearchScreen(app: OrbitApp, navigator: Navigator) {
             IconButton(onClick = { navigator.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text("Search anime and movies") },
+                placeholder = { Text(uiText("Search anime and movies")) },
                 trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Clear, "Clear") } },
                 shape = RoundedCornerShape(28.dp),
                 modifier = Modifier.weight(1f).focusRequester(focus)

@@ -55,6 +55,7 @@ private data class RowState(val line: String, val progress: Float?, val playable
 private fun rowState(record: DownloadRecord, file: FileStatus?): RowState {
     if (record.isStream) return when (record.state) {
         "done" -> RowState("Saved in the app · ${formatBytes(record.bytes)} · ${record.quality}", null, true, false)
+        "missing" -> RowState("Saved media is missing", null, false, true)
         "failed" -> RowState("Failed: ${record.error.take(80)}", null, false, true)
         "downloading" -> RowState("${record.percent.toInt()}% · ${formatBytes(record.bytes)} · ${record.quality}", record.percent / 100f, false, false)
         else -> RowState("Waiting to start · ${record.quality}", -1f, false, false)
@@ -76,9 +77,12 @@ fun DownloadsScreen(app: OrbitApp, navigator: Navigator) {
     var files by remember { mutableStateOf<Map<Long, FileStatus>>(emptyMap()) }
     var deleting by remember { mutableStateOf<DownloadRecord?>(null) }
 
-    // Host files report progress through Android's DownloadManager; refresh every second.
-    LaunchedEffect(library.downloads.map { it.id }) {
+    val covered by LocalCovered.current
+    // No DownloadManager polling while the player or another overlay covers this tab.
+    LaunchedEffect(library.downloads.map { it.id }, covered) {
+        if (covered) return@LaunchedEffect
         val ids = library.downloads.filter { !it.isStream }.map { it.id }
+        if (ids.isEmpty()) return@LaunchedEffect
         while (true) {
             files = withContext(Dispatchers.IO) { app.downloads.status(ids) }
             delay(1_000)
@@ -86,7 +90,7 @@ fun DownloadsScreen(app: OrbitApp, navigator: Navigator) {
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Text("Downloads", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+        Text(uiText("Downloads"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
         if (library.downloads.isEmpty() && queued.isEmpty()) {
             EmptyState(Icons.Filled.Download, "No downloads yet",
                 "Open an anime and tap Download. Episodes are saved for watching offline.")
@@ -100,8 +104,13 @@ fun DownloadsScreen(app: OrbitApp, navigator: Navigator) {
             if (queued.isNotEmpty()) {
                 item { SectionLabel("Preparing") }
                 items(queued, key = { "q-" + it.id }) { job ->
-                    Text("${job.title}${job.ref.number?.let { " · الحلقة $it" } ?: ""}", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Column { Text("${job.title}${job.ref.number?.let { " · الحلقة $it" } ?: ""}", maxLines = 1, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (job.error.isNotEmpty()) { Text(job.error, color = MaterialTheme.colorScheme.error); Row {
+                        TextButton(onClick = { app.downloads.retry(job) }) { Text(tr(app, "Retry", "إعادة المحاولة")) }
+                        TextButton(onClick = { app.downloads.finish(job) }) { Text(uiText("Cancel")) }
+                    } }
+                    }
                 }
             }
             if (active.isNotEmpty()) item { SectionLabel("Downloading") }
@@ -125,10 +134,10 @@ fun DownloadsScreen(app: OrbitApp, navigator: Navigator) {
     deleting?.let { record ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete this download?") },
+            title = { Text(uiText("Delete this download?")) },
             text = { Text("${record.fileName} will be removed from the phone.") },
-            confirmButton = { TextButton(onClick = { app.downloads.deleteAny(record, app.userAgent); deleting = null }) { Text("Delete") } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
+            confirmButton = { TextButton(onClick = { app.downloads.deleteAny(record, app.userAgent); deleting = null }) { Text(uiText("Delete")) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(uiText("Cancel")) } }
         )
     }
 }

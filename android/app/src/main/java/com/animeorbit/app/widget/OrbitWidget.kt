@@ -39,7 +39,7 @@ private fun open(context: Context, slug: String, movie: Boolean) =
 class OrbitWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val data = (context.applicationContext as OrbitApp).library.value
-        val resume = data.progress.values.filter { it.fraction in 0.02f..0.85f }.sortedByDescending { it.updatedAt }.take(3)
+        val resume = data.progress.values.filter { it.fraction >= 0.02f && it.positionMs < it.durationMs && !data.isWatched(it.ref) }.sortedByDescending { it.updatedAt }.take(3)
         val since = System.currentTimeMillis() - 24 * 3_600_000L
         val fresh = data.releases.entries
             .filter { it.value > since && it.key.substringBefore('/') in data.follows }

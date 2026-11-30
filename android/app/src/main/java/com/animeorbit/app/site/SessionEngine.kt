@@ -129,7 +129,9 @@ class SessionEngine(context: Context) {
             (candidates.firstOrNull { it.url.contains(".m3u8", true) } ?: first).also { Log.d(TAG, "stream: ${it?.url}") }
         } finally {
             requestListener = null
-            webView.evaluate("(function(){var f=document.getElementById('$frameId');if(f)f.remove();return 1;})()")
+            withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) {
+                webView.evaluate("(function(){var f=document.getElementById('$frameId');if(f)f.remove();return 1;})()")
+            }
         }
     }
 

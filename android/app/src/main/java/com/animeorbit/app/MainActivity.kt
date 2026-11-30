@@ -168,6 +168,7 @@ private val amoledColors = orbitColors.copy(
 private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
     val app = activity.application as OrbitApp
     val library = app.library
+    val language by com.animeorbit.app.ui.rememberLibrary(app) { it.settings.language }
     val overlay = navigator.overlay
     BackHandler(enabled = overlay != null || navigator.tab != 0) { navigator.back() }
 
@@ -192,6 +193,9 @@ private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
     LaunchedEffect(configuration.screenWidthDp) { pager.scrollToPage(navigator.tab) }
 
     val fullScreen = overlay is Route.Player || overlay is Route.OfflinePlayer
+    androidx.compose.runtime.CompositionLocalProvider(com.animeorbit.app.ui.LocalOrbitLanguage provides language,
+        androidx.compose.ui.platform.LocalLayoutDirection provides
+        if (language == "ar") androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // The session engine must stay attached to the window so the site's
         // scripts keep running; it is 1 dp and invisible.
@@ -229,7 +233,7 @@ private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
                         when (route) {
                             is Route.Anime -> AnimeScreen(app, navigator, route)
                             is Route.Player -> PlayerScreen(app, activity, navigator, route)
-                            is Route.OfflinePlayer -> OfflinePlayerScreen(app, activity, route) { navigator.back() }
+                            is Route.OfflinePlayer -> OfflinePlayerScreen(app, activity, navigator, route)
                             Route.Settings -> SettingsScreen(app, navigator)
                             Route.Search -> SearchScreen(app, navigator)
                             else -> {}
@@ -245,12 +249,13 @@ private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
                             selected = navigator.tab == index,
                             onClick = { navigator.open(TABS[index]) },
                             icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) }
+                            label = { Text(if (language == "ar") mapOf("Home" to "الرئيسية", "Browse" to "تصفح", "Schedule" to "الجدول", "Library" to "المكتبة", "Downloads" to "التحميلات")[label] ?: label else label) }
                         )
                     }
                 }
             }
         }
+    }
     }
 }
 

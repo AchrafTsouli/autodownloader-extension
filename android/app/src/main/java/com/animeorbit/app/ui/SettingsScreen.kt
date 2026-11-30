@@ -32,7 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,34 +67,55 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
                 .onSuccess { toast("Backup saved") }.onFailure { toast("Backup failed: ${it.message}") }
         }
     }
+    var importPreview by remember { mutableStateOf<Pair<com.animeorbit.app.data.LibraryData, String>?>(null) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
         scope.launch {
             runCatching {
-                val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
-                val (data, message) = Backup.restore(text, app.library.value)
-                app.library.replaceAll(data)
-                message
+                val text = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)!!.use { input ->
+                    val bytes = input.readNBytes(10 * 1024 * 1024 + 1)
+                    require(bytes.size <= 10 * 1024 * 1024) { "Backup must be smaller than 10 MB" }; bytes.decodeToString()
+                } }
+                importPreview = withContext(Dispatchers.Default) { Backup.restore(text, app.library.value) }
+                tr(app, "Review the import before applying it", "راجع الاستيراد قبل تطبيقه")
             }.onSuccess { toast(it) }.onFailure { toast("Could not read this backup: ${it.message}") }
         }
     }
 
+    importPreview?.let { preview ->
+        androidx.compose.material3.AlertDialog(onDismissRequest = { importPreview = null },
+            title = { Text(tr(app, "Import backup?", "استيراد النسخة الاحتياطية؟")) },
+            text = { Text(preview.second + "\n" + tr(app, "Your current library will be saved for recovery. Video files stay on this device. Automatic downloads will be off.", "سيتم حفظ مكتبتك الحالية للاستعادة. ملفات الفيديو تبقى على هذا الجهاز. سيتم إيقاف التحميل التلقائي.")) },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { importPreview = null; scope.launch {
+                runCatching { withContext(Dispatchers.IO) { app.library.saveRecovery(); app.library.replaceAll(preview.first) }; app.downloads.cancelAutomatic() }
+                    .onSuccess { toast(tr(app, "Backup imported", "تم استيراد النسخة")) }.onFailure { toast(it.message.orEmpty()) }
+            } }) { Text(tr(app, "Import", "استيراد")) } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { importPreview = null }) { Text(tr(app, "Cancel", "إلغاء")) } })
+    }
     Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
             IconButton(onClick = { navigator.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(uiText("Settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
         Section("Playback") {
             Label("Preferred quality")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("FHD", "HD", "SD").forEach { q ->
+                listOf("Auto", "4K", "FHD", "HD", "SD").forEach { q ->
                     FilterChip(selected = settings.quality == q, onClick = { app.library.settings { it.copy(quality = q) } }, label = { Text(q) })
                 }
             }
             Toggle("Play the next episode automatically", settings.autoNext) { v -> app.library.settings { it.copy(autoNext = v) } }
             Toggle("Open the player in landscape", settings.landscapePlayer) { v -> app.library.settings { it.copy(landscapePlayer = v) } }
             Toggle("Prefer the dubbed version when there is one", settings.preferDub) { v -> app.library.settings { it.copy(preferDub = v) } }
+            Toggle(tr(app, "Never exceed selected quality", "عدم تجاوز الجودة المختارة"), settings.qualityCeiling) { v -> app.library.settings { it.copy(qualityCeiling = v) } }
+            Label(tr(app, "Mark watched at (includes earlier episodes)", "تحديد المشاهدة عند (يشمل الحلقات السابقة)"))
+            ChoiceRow(listOf(80, 85, 90, 95, 100), settings.watchedThreshold, { "$it%" }) { value -> app.library.settings { it.copy(watchedThreshold = value) } }
+            Label(tr(app, "Next episode", "الحلقة التالية"))
+            ChoiceRow(listOf("sequence", "unwatched"), settings.nextMode, { if (it == "sequence") tr(app, "In sequence", "بالترتيب") else tr(app, "First unwatched", "أول حلقة غير مشاهدة") }) { value -> app.library.settings { it.copy(nextMode = value) } }
+            ChoiceRow(listOf(0, 3, 5, 10), settings.nextCountdown, { "${it}s" }) { value -> app.library.settings { it.copy(nextCountdown = value) } }
+            Label(tr(app, "Double-tap seek", "القفز بالنقر المزدوج"))
+            ChoiceRow(listOf(5, 10, 15, 30), settings.seekSeconds, { "${it}s" }) { value -> app.library.settings { it.copy(seekSeconds = value) } }
             Label("Picture enhancement")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("off", "sharpen", "strong", "upscale").forEach { mode ->
@@ -108,33 +129,35 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Label("Skip button")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0, 30, 85, 90).forEach { s ->
+                listOf(0, 30, 90).forEach { s ->
                     FilterChip(selected = settings.skipSeconds == s, onClick = { app.library.settings { it.copy(skipSeconds = s) } },
                         label = { Text(if (s == 0) "Off" else "+${s}s") })
                 }
             }
+            Text(tr(app, "Intro and outro controls are manual. Some episodes have neither; nothing is skipped automatically.", "تخطي المقدمة والنهاية يدوي. بعض الحلقات لا تحتوي عليهما؛ لا يتم التخطي تلقائياً."), style = MaterialTheme.typography.bodySmall)
             Label("Server order (the first one that plays natively wins)")
             OrderList(settings.serverOrder) { list -> app.library.settings { it.copy(serverOrder = list) } }
         }
 
         Section("Appearance") {
+            ChoiceRow(listOf("en", "ar"), settings.language, { if (it == "ar") "العربية" else "English" }) { value -> app.library.settings { it.copy(language = value) } }
             Toggle("AMOLED pure black", settings.amoled) { v -> app.library.settings { it.copy(amoled = v) } }
-            Text("Black backgrounds switch those pixels off on your screen: deeper blacks and less battery.",
+            Text(uiText("Black backgrounds switch those pixels off on your screen: deeper blacks and less battery."),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Section("Downloads") {
-            Toggle("Download new episodes automatically", settings.autoDownload) { v -> app.library.settings { it.copy(autoDownload = v) } }
-            if (settings.autoDownload) Toggle("Only on Wi-Fi", settings.autoDownloadWifiOnly) { v -> app.library.settings { it.copy(autoDownloadWifiOnly = v) } }
+            Toggle("Download new episodes automatically", settings.autoDownload) { v -> app.library.settings { it.copy(autoDownload = v) }; if (!v) app.downloads.cancelAutomatic() }
+            if (settings.autoDownload) Toggle(tr(app, "Only on unmetered networks", "على الشبكات غير المحدودة فقط"), settings.autoDownloadWifiOnly) { v -> app.library.settings { it.copy(autoDownloadWifiOnly = v) } }
             Text("New episodes of anime you are Watching are saved as soon as they come out (checked every 15 minutes)." +
                 if (library.pendingAuto.isNotEmpty()) " ${library.pendingAuto.size} waiting for Wi-Fi or for the app to open." else "",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Label("Download method")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(selected = settings.downloadMethod == "stream", onClick = { app.library.settings { it.copy(downloadMethod = "stream") } },
-                    label = { Text("Stream (fast, in the app)") })
+                    label = { Text(uiText("Stream (fast, in the app)")) })
                 FilterChip(selected = settings.downloadMethod == "host", onClick = { app.library.settings { it.copy(downloadMethod = "host") } },
-                    label = { Text("File hosts (MP4 file)") })
+                    label = { Text(uiText("File hosts (MP4 file)")) })
             }
             Text(if (settings.downloadMethod == "stream")
                 "Saves the video stream the player uses: no host pages, captchas or zip files. Episodes play offline inside Anime Orbit. If an episode has no stream server, the file hosts are used."
@@ -152,17 +175,17 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Label("Host order (Send always asks you to solve a check, so it stays last)")
             OrderList(settings.downloadHosts) { list -> app.library.settings { it.copy(downloadHosts = list) } }
-            Text("Files go to Movies/Anime Orbit/<anime>/ and appear in your gallery.", style = MaterialTheme.typography.bodySmall,
+            Text(uiText("Files go to Movies/Anime Orbit/<anime>/ and appear in your gallery."), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Section("New-episode alerts") {
             Toggle("New-episode notifications (checked every 15 minutes)", settings.notifications) { v -> app.library.settings { it.copy(notifications = v) } }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { ReleaseCheckWorker.runNow(context); toast("Checking followed anime now") }) { Text("Check now") }
+                OutlinedButton(onClick = { ReleaseCheckWorker.runNow(context); toast("Checking followed anime now") }) { Text(uiText("Check now")) }
                 OutlinedButton(onClick = {
                     context.startActivity(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName))
-                }) { Text("Notification settings") }
+                }) { Text(uiText("Notification settings")) }
             }
             val power = context.getSystemService(PowerManager::class.java)
             val unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
@@ -171,7 +194,7 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!unrestricted) OutlinedButton(onClick = {
                 context.startActivity(Intent(AndroidSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")))
-            }) { Text("Allow background activity") }
+            }) { Text(uiText("Allow background activity")) }
         }
 
         Section("Backup") {
@@ -180,10 +203,12 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     exporter.launch("anime-orbit-${SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())}.json")
-                }) { Text("Export") }
-                OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Import") }
+                }) { Text(uiText("Export")) }
+                OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text(uiText("Import")) }
             }
-            Text("Import also accepts the Anime Orbit extension's backup file.", style = MaterialTheme.typography.bodySmall,
+            OutlinedButton(onClick = { scope.launch { runCatching { withContext(Dispatchers.IO) { app.library.recover() } }
+                .onSuccess { toast(if (it) tr(app, "Previous library restored", "تم استعادة المكتبة السابقة") else tr(app, "No recovery copy exists", "لا توجد نسخة استعادة")) }.onFailure { toast(it.message.orEmpty()) } } }) { Text(tr(app, "Restore pre-import copy", "استعادة نسخة ما قبل الاستيراد")) }
+            Text(uiText("Import also accepts the Anime Orbit extension's backup file."), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
@@ -197,21 +222,21 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+        Text(uiText(title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         content()
         HorizontalDivider(Modifier.padding(top = 8.dp))
     }
 }
 
 @Composable
-private fun Label(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium)
+private fun Label(text: String) = Text(uiText(text), style = MaterialTheme.typography.bodyMedium)
 
 @Composable
 private fun Toggle(text: String, value: Boolean, onChange: (Boolean) -> Unit) {
     // The whole row toggles, not only the switch.
     Row(verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onChange(!value) }.padding(vertical = 2.dp)) {
-        Text(text, modifier = Modifier.weight(1f))
+        Text(uiText(text), modifier = Modifier.weight(1f))
         Switch(checked = value, onCheckedChange = onChange)
     }
 }
