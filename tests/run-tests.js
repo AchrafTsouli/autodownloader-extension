@@ -864,6 +864,89 @@ function testWitAnimeHtml() {
     }
 }
 
+// WitAnime page scripts follow the site address: rebuilt from the saved
+// address when the worker starts, swapped on an address change (even one that
+// races the startup sync), and injected into pages already open there.
+async function testSiteScripts() {
+    function load(stored, registeredAtStart = [], { failFor = null } = {}) {
+        let registered = registeredAtStart.map(script => ({ ...script }));
+        const storage = { ...stored };
+        const injected = [];
+        const openTabs = [{ id: 7, url: 'https://witanime.example/anime/x' }, { id: 8, url: 'https://witanime.site/anime/y' }];
+        // Every API the file touches at load time; anything else is a no-op.
+        const any = () => new Proxy(function () {}, { get: (target, key) => key === 'then' ? undefined : any(), apply: () => Promise.resolve([]) });
+        const chrome = new Proxy({
+            storage: {
+                local: {
+                    get: async key => (typeof key === 'string' ? { [key]: storage[key] } : {}),
+                    set: async values => Object.assign(storage, values),
+                    remove: async key => { delete storage[key]; }
+                },
+                onChanged: eventStub()
+            },
+            permissions: { contains: async () => true },
+            scripting: {
+                getRegisteredContentScripts: async () => registered.map(script => ({ ...script })),
+                unregisterContentScripts: async ({ ids }) => { registered = registered.filter(script => !ids.includes(script.id)); },
+                registerContentScripts: async scripts => {
+                    await new Promise(resolve => setTimeout(resolve, 5));
+                    if (failFor && scripts.some(script => script.matches[0].startsWith(`${failFor}/`))) throw new Error('registration refused');
+                    for (const script of scripts) {
+                        if (registered.some(entry => entry.id === script.id)) throw new Error(`Duplicate script ID '${script.id}'`);
+                    }
+                    registered.push(...scripts.map(script => ({ ...script })));
+                },
+                executeScript: async ({ target, files }) => { injected.push({ tabId: target.tabId, files }); return []; }
+            },
+            tabs: { query: async ({ url }) => openTabs.filter(tab => url.some(pattern => new RegExp(`^${pattern.replace(/[.?]/g, '\\$&').replace(/\*/g, '.*')}$`).test(tab.url))) }
+        }, { get: (target, key) => key in target ? target[key] : any() });
+        const sandbox = {
+            console: { ...console, warn() {} }, URL, setTimeout, clearTimeout, chrome,
+            jobIsBusy: () => false, getJob: async () => null, migrateSiteUrls: async () => {}
+        };
+        const source = [fs.readFileSync(srcFile('site-config.js'), 'utf8'), fs.readFileSync(srcFile('orbit-features.js'), 'utf8'),
+            'globalThis.api = { setSiteOrigin, syncSiteScripts, flush: () => siteScriptsQueue };'].join('\n');
+        vm.runInNewContext(source, sandbox, { filename: 'orbit-features.bundle.js' });
+        return { api: sandbox.api, registered: () => registered, injected, storage };
+    }
+    const matchesOf = scripts => scripts.map(script => script.matches).flat().sort();
+
+    // Default address: nothing registered (the manifest covers it), stale entries removed.
+    let ctx = load({}, [{ id: 'orbit-site-pages', matches: ['https://old.example/anime/*'], js: [] }]);
+    await ctx.api.flush();
+    assert.deepEqual(ctx.registered(), [], 'default address must not keep runtime page scripts');
+
+    // Saved address with no registration (lost on update): rebuilt at worker start.
+    ctx = load({ animeOrbitSiteOrigin: 'https://witanime.example' });
+    await ctx.api.flush();
+    assert.ok(matchesOf(ctx.registered()).includes('https://witanime.example/anime/*'), 'saved address must get its page scripts back');
+    assert.ok(matchesOf(ctx.registered()).includes('https://witanime.example/schedule*'));
+    assert.equal(await ctx.api.syncSiteScripts(), false, 'a matching registration is left alone');
+
+    // An address change made while the startup sync is still running wins.
+    ctx = load({});
+    await ctx.api.setSiteOrigin('witanime.example', false);
+    await ctx.api.flush();
+    assert.equal(ctx.storage.animeOrbitSiteOrigin, 'https://witanime.example');
+    assert.ok(matchesOf(ctx.registered()).every(pattern => pattern.startsWith('https://witanime.example/')), 'startup sync must not undo an address change');
+    assert.deepEqual(ctx.injected.map(entry => entry.tabId), [7], 'open pages at the new address get the scripts now');
+    assert.ok(ctx.injected[0].files.includes('src/content/witanime/witanime-page.js'));
+
+    // Back to the default address: runtime scripts removed, nothing injected.
+    ctx.injected.length = 0;
+    await ctx.api.setSiteOrigin('https://witanime.site', false);
+    assert.deepEqual(ctx.registered(), []);
+    assert.deepEqual(ctx.injected, []);
+
+    // A change that fails part-way puts the scripts back on the address in use.
+    ctx = load({ animeOrbitSiteOrigin: 'https://witanime.example' }, [], { failFor: 'https://witanime.new' });
+    await ctx.api.flush();
+    await assert.rejects(ctx.api.setSiteOrigin('witanime.new', false), /refused/);
+    assert.equal(ctx.storage.animeOrbitSiteOrigin, 'https://witanime.example', 'a failed change must not be saved');
+    assert.ok(ctx.registered().length && matchesOf(ctx.registered()).every(pattern => pattern.startsWith('https://witanime.example/')),
+        'a failed change must leave the page scripts on the current address');
+}
+
 (async () => {
     testExtensionReferences();
     testHostSelection();
@@ -883,6 +966,7 @@ function testWitAnimeHtml() {
     testQueueEditing();
     await testSyncEncoding();
     testWitAnimeHtml();
+    await testSiteScripts();
     console.log('All Auto Downloader regression tests passed.');
 })().catch(error => {
     console.error(error);

@@ -97,3 +97,4 @@ If the build prints "keystore.properties not found", step 3 is missing and the p
 - Paths in `manifest.json`, `chrome.scripting` calls and `chrome.runtime.getURL(...)` are relative to the extension root (for example `src/popup/popup.html`).
 - `importScripts(...)` in `src/background/background.js` is relative to that file.
 - Never hardcode the WitAnime address. Use `siteOrigin()`, `isSiteUrl()` and the related helpers in `src/shared/site-config.js`.
+- The WitAnime content scripts in `manifest.json` cover only the default address. For any other address, `src/background/orbit-features.js` registers the same scripts at runtime (`siteScriptsFor`). If you add or rename a WitAnime content script, update both places.

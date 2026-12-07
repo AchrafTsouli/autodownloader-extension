@@ -41,7 +41,10 @@ async function scheduleCache() {
     if (stored) return stored;
     // The bundled days only help while they are from the current season.
     if (Date.now() - WITANIME_SCHEDULE_SNAPSHOT.capturedAt > WITANIME_SCHEDULE_SNAPSHOT_MAX_AGE) return {capturedAt:0,entries:{},source:'none yet',nextFetch:0};
-    return {...WITANIME_SCHEDULE_SNAPSHOT,source:'saved WitAnime schedule',nextFetch:0};
+    // The snapshot was saved at the default address; follow the current one.
+    const entries = {};
+    for (const [url, day] of Object.entries(WITANIME_SCHEDULE_SNAPSHOT.entries)) entries[url.replace(DEFAULT_SITE_ORIGIN, siteOrigin())] = day;
+    return {...WITANIME_SCHEDULE_SNAPSHOT,entries,source:'saved WitAnime schedule',nextFetch:0};
 }
 function applySiteSchedule(item, cache) {
     // The website's own day is authoritative, including for older follows.

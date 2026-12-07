@@ -170,18 +170,64 @@ chrome.alarms.onAlarm.addListener(alarm => {
 // ---- M1 Site address + compatibility check ---------------------------------
 const SITE_SCRIPT_IDS = ['orbit-site-pages', 'orbit-site-schedule'];
 
-// The manifest only covers witanime.site; another address gets the same
-// WitAnime scripts registered at runtime.
-async function registerSiteScripts(origin) {
-    const existing = await chrome.scripting.getRegisteredContentScripts({ ids: SITE_SCRIPT_IDS }).catch(() => []);
-    if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: existing.map(script => script.id) });
-    if (origin === DEFAULT_SITE_ORIGIN) return;
-    await chrome.scripting.registerContentScripts([
+// The same WitAnime scripts the manifest declares for witanime.site, for
+// another address.
+function siteScriptsFor(origin) {
+    return [
         { id: 'orbit-site-pages', matches: [`${origin}/anime/*`, `${origin}/watch/*`, `${origin}/movie/*`],
             js: ['src/shared/witanime-schedule.js', 'src/content/witanime/witanime-page.js'], runAt: 'document_idle', persistAcrossSessions: true },
         { id: 'orbit-site-schedule', matches: [`${origin}/schedule*`],
             js: ['src/shared/witanime-schedule.js', 'src/content/witanime/schedule-content.js', 'src/content/witanime/schedule-follow.js'], runAt: 'document_idle', persistAcrossSessions: true }
-    ]);
+    ];
+}
+
+// The manifest only covers witanime.site; another address gets the same
+// WitAnime scripts registered at runtime. Does nothing when the registration
+// already matches. Calls run one after another, so two never race.
+// [origin] may be a function, resolved when the call's turn comes.
+let siteScriptsQueue = Promise.resolve();
+function registerSiteScripts(origin) {
+    const run = async () => {
+        if (typeof origin === 'function') origin = await origin();
+        const wanted = origin === DEFAULT_SITE_ORIGIN ? [] : siteScriptsFor(origin);
+        const existing = await chrome.scripting.getRegisteredContentScripts({ ids: SITE_SCRIPT_IDS }).catch(() => []);
+        const same = existing.length === wanted.length && wanted.every(script => {
+            const found = existing.find(entry => entry.id === script.id);
+            return found && JSON.stringify(found.matches) === JSON.stringify(script.matches)
+                && JSON.stringify(found.js) === JSON.stringify(script.js);
+        });
+        if (same) return false;
+        if (existing.length) await chrome.scripting.unregisterContentScripts({ ids: existing.map(script => script.id) });
+        if (wanted.length) await chrome.scripting.registerContentScripts(wanted);
+        return true;
+    };
+    const result = siteScriptsQueue.then(run, run);
+    siteScriptsQueue = result.catch(() => {});
+    return result;
+}
+
+// Registered scripts can go missing (an update, a reinstall, a profile copy),
+// so rebuild them from the saved address whenever the worker starts.
+// The saved address is read when the call's turn comes, so a sync queued
+// before an address change can never undo it.
+function syncSiteScripts() {
+    return registerSiteScripts(async () => {
+        const stored = (await chrome.storage.local.get(SITE_ORIGIN_KEY))[SITE_ORIGIN_KEY];
+        try { return stored ? normalizeSiteOrigin(stored) : DEFAULT_SITE_ORIGIN; } catch { return DEFAULT_SITE_ORIGIN; }
+    });
+}
+syncSiteScripts().catch(error => console.warn('Could not register WitAnime page scripts', error));
+
+// Registered scripts only reach pages loaded afterwards; give WitAnime tabs
+// that are already open at the new address the same scripts now.
+async function injectIntoOpenSiteTabs(origin) {
+    if (origin === DEFAULT_SITE_ORIGIN) return; // the manifest scripts are already there
+    for (const script of siteScriptsFor(origin)) {
+        const tabs = await chrome.tabs.query({ url: script.matches }).catch(() => []);
+        for (const tab of tabs) {
+            await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: script.js }).catch(() => {});
+        }
+    }
 }
 
 // Rewrite saved library/download URLs from the old address to the new one.
@@ -203,14 +249,21 @@ async function setSiteOrigin(value, migrate) {
     if (origin === previous) return { ok: true, origin, changed: false };
     if (jobIsBusy(await getJob())) throw new Error('Wait for the current downloads to finish before changing the address');
     if (!(await chrome.permissions.contains({ origins: [`${origin}/*`] }))) throw new Error(`Anime Orbit needs permission to access ${origin}`);
-    await registerSiteScripts(origin);
-    if (migrate) await migrateSiteUrls(previous, origin);
-    currentSiteOrigin = origin;
-    if (origin === DEFAULT_SITE_ORIGIN) await chrome.storage.local.remove(SITE_ORIGIN_KEY);
-    else await chrome.storage.local.set({ [SITE_ORIGIN_KEY]: origin });
+    try {
+        await registerSiteScripts(origin);
+        if (migrate) await migrateSiteUrls(previous, origin);
+        currentSiteOrigin = origin;
+        if (origin === DEFAULT_SITE_ORIGIN) await chrome.storage.local.remove(SITE_ORIGIN_KEY);
+        else await chrome.storage.local.set({ [SITE_ORIGIN_KEY]: origin });
+    } catch (error) {
+        // Put the scripts back on the address still in use.
+        await syncSiteScripts().catch(() => {});
+        throw error;
+    }
     // The weekly schedule belongs to the old address; fetch it again.
     await chrome.storage.local.remove('animeOrbitWitAnimeSchedule');
     createContextMenus();
+    await injectIntoOpenSiteTabs(origin);
     return { ok: true, origin, changed: true };
 }
 
