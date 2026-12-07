@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Replay
@@ -58,6 +59,8 @@ fun NativeVideo(
     dataSource: DataSource.Factory? = null,
     /** When > 0, a stream shorter than this is treated as a failure (an advert captured instead of the episode). */
     minDurationMs: Long = 0,
+    /** Cast button: called with the current position. */
+    onCast: ((Long) -> Unit)? = null,
     /** The top bar, shown while the controls are; it places the given actions (lock, options) in its row. */
     overlay: @Composable (visible: Boolean, actions: @Composable RowScope.() -> Unit) -> Unit
 ) {
@@ -221,6 +224,7 @@ fun NativeVideo(
         if (!activity.inPip) {
             if (!locked) {
                 overlay(controls) {
+                    onCast?.let { cast -> BarIcon(Icons.Filled.Cast, tr(app, "Cast to a TV", "إرسال إلى التلفاز")) { cast(player.currentPosition) } }
                     BarIcon(Icons.Filled.Lock, tr(app, "Lock screen", "قفل الشاشة")) { locked = true; playerView?.hideController() }
                     BarIcon(Icons.Filled.Tune, tr(app, "Playback options", "خيارات التشغيل")) { options = true }
                 }

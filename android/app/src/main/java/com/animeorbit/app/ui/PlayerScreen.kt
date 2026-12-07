@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.SkipNext
@@ -36,6 +37,9 @@ import androidx.media3.common.util.UnstableApi
 import com.animeorbit.app.MainActivity
 import com.animeorbit.app.OrbitApp
 import com.animeorbit.app.data.DownloadRecord
+import com.animeorbit.app.cast.CastEpisode
+import com.animeorbit.app.cast.CastSource
+import com.animeorbit.app.cast.Casting
 import com.animeorbit.app.download.StreamStore
 import com.animeorbit.app.player.NativeServers
 import com.animeorbit.app.player.PlaybackPolicy
@@ -165,8 +169,22 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
     LaunchedEffect(ref) {
         launch { localEpisodes = withContext(Dispatchers.IO) { app.downloads.completedFor(ref.slug) } }
         launch { if (!ref.isMovie && !offlineOnly) attempt { app.pages.episodeList(ref.slug) }?.let { episodes = it } }
-        load(fresh = true)
     }
+    // While casting, the TV plays and this screen is its remote; afterwards the phone resumes from the saved position.
+    val casting = Casting.active
+    LaunchedEffect(ref, casting) {
+        if (!casting) load(fresh = servers.isEmpty())
+        else if (Casting.episode?.ref != ref) Casting.playEpisode(CastEpisode(ref, route.title, route.poster))
+    }
+    // The TV moved on by itself (auto-next): follow it, so back and the episode list stay right.
+    val castRef = Casting.episode?.ref
+    LaunchedEffect(castRef) {
+        val episode = Casting.episode ?: return@LaunchedEffect
+        if (episode.ref != ref) navigator.replace(Route.Player(episode.ref, episode.title, episode.poster))
+    }
+    var castSheet by remember { mutableStateOf(false) }
+    var castFrom by remember { mutableLongStateOf(0L) }
+    fun askCast(positionMs: Long) { castFrom = positionMs; castSheet = true }
     // Sleep timer by the clock. The embedded player cannot be paused from the app, so it is closed instead.
     LaunchedEffect(SleepTimer.endsAt) {
         val at = SleepTimer.endsAt ?: return@LaunchedEffect
@@ -178,7 +196,8 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
     val title = route.title + (ref.number?.let { n -> " · E$n" + (episodes.takeIf { it.size > 1 && n in it }?.let { "/${it.last()}" } ?: "") } ?: "")
     var sleepSheet by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        when (val current = mode) {
+        if (casting) CastPanel(app, onBack = { navigator.back() }, onEpisodes = if (ref.isMovie) null else ({ episodeSheet = true }))
+        else when (val current = mode) {
             is PlayMode.Loading -> Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(); Text(current.message, color = Color.White, modifier = Modifier.padding(12.dp))
                 TextButton(onClick = { sourceSheet = true }) { Text(tr(app, "Sources", "السيرفرات")) }
@@ -208,6 +227,7 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                         onProgress = { pos, dur -> app.library.saveProgress(ref, route.title, route.poster, pos, dur) },
                         // A server still being learned might hand over a short advert instead of the episode.
                         minDurationMs = if (native != null && !ref.isMovie && native.server.label.lowercase() !in NativeServers.KNOWN) 75_000 else 0,
+                        onCast = { position -> askCast(position) },
                         onEnded = {
                             app.library.setWatchedThrough(ref)
                             if (SleepTimer.endOfEpisode) SleepTimer.fire()
@@ -248,6 +268,8 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                                 android.widget.Toast.makeText(activity, tr(app, "Marked watched", "تم تحديدها كمشاهدة"), android.widget.Toast.LENGTH_SHORT).show()
                             }
                             BarIcon(Icons.Filled.SwapHoriz, tr(app, "Try another source", "تجربة سيرفر آخر")) { recover("Embedded source did not play", current.server) }
+                            // The embedded player cannot be cast; casting finds a server that can.
+                            BarIcon(Icons.Filled.Cast, tr(app, "Cast to a TV", "إرسال إلى التلفاز")) { askCast(app.library.value.progressOf(ref)?.positionMs ?: 0) }
                             SleepIcon(app) { sleepSheet = true }
                         }
                     }
@@ -264,6 +286,18 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
         pick = { source -> sourceSheet = false; failed.remove(source.token); scope.launch { switching = true; try { if (!select(source)) mode = PlayMode.Failed("Source unavailable") } finally { switching = false } } },
         refresh = { sourceSheet = false; failed.clear(); preferNetwork = true; scope.launch { load(fresh = true) } })
     if (sleepSheet) SleepSheet(app, endOfEpisodeAvailable = mode !is PlayMode.Web) { sleepSheet = false }
+    if (castSheet) CastSheet(app, dismiss = { castSheet = false }) { device ->
+        castSheet = false
+        val known = when (val current = mode) {
+            is PlayMode.Native -> CastSource.Stream(current.stream)
+            is PlayMode.Local -> CastSource.Saved(current.record)
+            else -> null
+        }
+        countdown = null
+        // The phone's player closes (saving its position); the screen becomes the TV's remote.
+        mode = PlayMode.Loading(tr(app, "Casting…", "جارٍ الإرسال…"))
+        Casting.begin(app, device, CastEpisode(ref, route.title, route.poster), castFrom, known)
+    }
 }
 
 /**

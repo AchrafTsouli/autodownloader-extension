@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         engine = SessionEngine(this)
+        com.animeorbit.app.cast.Casting.engine = engine
         handleIntent(intent)
         setContent {
             val amoled by com.animeorbit.app.ui.rememberLibrary(application as OrbitApp) { it.settings.amoled }
@@ -104,6 +105,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // The cast notification opens the TV remote (the player of the episode on the TV).
+        if (intent?.getBooleanExtra(com.animeorbit.app.cast.CastService.EXTRA_OPEN_CAST, false) == true) {
+            intent.removeExtra(com.animeorbit.app.cast.CastService.EXTRA_OPEN_CAST)
+            val episode = com.animeorbit.app.cast.Casting.episode ?: return
+            if (navigator.overlay !is Route.Player) navigator.open(Route.Player(episode.ref, episode.title, episode.poster))
+            return
+        }
         val slug = intent?.getStringExtra(EXTRA_ANIME) ?: return
         navigator.open(Route.Home)
         navigator.open(Route.Anime(slug, isMovie = intent.getBooleanExtra(EXTRA_MOVIE, false)))
@@ -134,6 +142,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (com.animeorbit.app.cast.Casting.engine === engine) com.animeorbit.app.cast.Casting.engine = null
         engine.webView.destroy()
         super.onDestroy()
     }

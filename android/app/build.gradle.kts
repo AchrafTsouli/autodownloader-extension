@@ -88,6 +88,9 @@ dependencies {
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     implementation("androidx.media3:media3-transformer:1.11.1")
+    // Casting: Google Cast (Chromecast, Google TV) and its device list. DLNA needs no library.
+    implementation("com.google.android.gms:play-services-cast-framework:23.0.0")
+    implementation("androidx.mediarouter:mediarouter:1.9.0")
     implementation("androidx.glance:glance-appwidget:1.2.0")
     implementation("androidx.glance:glance-material3:1.2.0")
 

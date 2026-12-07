@@ -26,7 +26,7 @@ import com.animeorbit.app.player.SleepTimer
 import com.animeorbit.app.site.SiteSource
 import kotlinx.coroutines.delay
 
-private val Accent = Color(0xFFB69DF8)
+internal val Accent = Color(0xFFB69DF8)
 
 /** Sleep-timer button for the player bar; tinted, with minutes left, while a timer runs. */
 @Composable

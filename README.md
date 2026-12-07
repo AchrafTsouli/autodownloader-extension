@@ -79,9 +79,9 @@ To build updates on another computer:
 
    ```
    storeFile=C:/Users/<name>/.android/anime-orbit-release.keystore
-   storePassword=android
-   keyAlias=androiddebugkey
-   keyPassword=android
+   storePassword=<the keystore password>
+   keyAlias=anime-orbit
+   keyPassword=<the keystore password>
    ```
 
 If the build prints "keystore.properties not found", step 3 is missing and the phone will refuse that update.
