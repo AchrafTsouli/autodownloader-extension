@@ -20,7 +20,9 @@ param(
     [string]$NotesFile = "",
     [switch]$Draft
 )
-$ErrorActionPreference = "Stop"
+# Native tools (gh, gradle) write normal messages to stderr, which Windows PowerShell 5.1
+# turns into errors under "Stop"; each one is checked by its exit code instead.
+$ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $android = Join-Path $root "android"
 
@@ -36,7 +38,7 @@ $version = [regex]::Match($gradle, 'versionName\s*=\s*"([^"]+)"').Groups[1].Valu
 if (-not $version) { throw "versionName not found in android/app/build.gradle.kts" }
 $tag = "android-v$version"
 
-gh release view $tag 2>$null | Out-Null
+gh release view $tag *> $null
 if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists: raise versionName first." }
 
 Write-Host "Building Anime Orbit $version (release)..."
@@ -45,9 +47,9 @@ if ($LASTEXITCODE -ne 0) { throw "Build or tests failed" }
 
 $built = Join-Path $android "app/build/outputs/apk/release/app-release.apk"
 $outDir = Join-Path $root "output/release"
-New-Item -ItemType Directory -Force $outDir | Out-Null
+New-Item -ItemType Directory -Force $outDir -ErrorAction Stop | Out-Null
 $apk = Join-Path $outDir "anime-orbit-$version.apk"
-Copy-Item $built $apk -Force
+Copy-Item $built $apk -Force -ErrorAction Stop
 
 $arguments = @("release", "create", $tag, $apk, "--title", "Anime Orbit $version (Android)")
 if ($NotesFile) { $arguments += @("--notes-file", $NotesFile) }
