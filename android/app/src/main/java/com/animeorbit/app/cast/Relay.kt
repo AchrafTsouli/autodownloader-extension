@@ -33,6 +33,7 @@ import java.net.Socket
 import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -83,6 +84,8 @@ data class RelayMedia(
 object Relay {
     private const val TAG = "OrbitRelay"
     private const val MAX_PLAYLIST = 4 * 1024 * 1024
+    /** Enough of a segment to find its disguise ([TsAlign]) and its codecs ([TsCodecs]). */
+    private const val PROBE_BYTES = 512 * 1024
 
     private class Resource(val url: String, val kind: HlsRewrite.Kind)
     private class Segment(val url: String, val startUs: Long, val offset: Long, val length: Long, val keyUrl: String?, val iv: ByteArray?)
@@ -96,9 +99,33 @@ object Relay {
         val resources = ArrayList<Resource>()
         val index = HashMap<String, Int>()
         val keys = ConcurrentHashMap<String, ByteArray>()
+        /** How many times the TV asked for this video: 0 means it never reached the phone. */
+        val requests = AtomicInteger()
         @Synchronized fun register(url: String, kind: HlsRewrite.Kind): Int =
             index.getOrPut(url) { resources.add(Resource(url, kind)); resources.size - 1 }
         @Synchronized fun resource(n: Int) = resources.getOrNull(n)
+        /** A playlist naming the codecs, served in place of the site's (see [TsCodecs]). */
+        @Volatile var master: String? = null
+    }
+
+    /**
+     * A one-variant playlist that states the codecs of the first segment, so the
+     * TV sets up the right decoder. Null when they cannot be read (the site's
+     * playlist is then served as it is).
+     */
+    private fun masterWithCodecs(entry: Entry, playlist: HlsMediaPlaylist, variantUrl: String, format: androidx.media3.common.Format?): String? {
+        val segment = playlist.segments.firstOrNull() ?: return null
+        if (segment.fullSegmentEncryptionKeyUri != null || segment.drmInitData != null) return null
+        val url = UriUtil.resolve(playlist.baseUri, segment.url)
+        val length = segment.byteRangeLength.takeIf { it != C.LENGTH_UNSET.toLong() }?.coerceAtMost(PROBE_BYTES.toLong()) ?: PROBE_BYTES.toLong()
+        val bytes = readAll(entry.factory, url, segment.byteRangeOffset, length).first
+        val codecs = TsCodecs.probe(bytes) ?: return null
+        // Only the start of the segment was read, so its size says nothing about the bitrate.
+        val bandwidth = format?.bitrate?.takeIf { it > 0 } ?: 5_000_000
+        val resolution = format?.takeIf { it.width > 0 && it.height > 0 }?.let { ",RESOLUTION=${it.width}x${it.height}" } ?: ""
+        val name = "r${entry.register(variantUrl, HlsRewrite.Kind.PLAYLIST)}.m3u8"
+        Log.i(TAG, "playlist codecs $codecs$resolution")
+        return "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=$bandwidth,CODECS=\"$codecs\"$resolution\n$name\n"
     }
 
     private val entries = ConcurrentHashMap<String, Entry>()
@@ -134,6 +161,9 @@ object Relay {
 
     fun release(id: String) { entries.remove(id) }
 
+    /** Requests the TV made for [id] so far. */
+    fun requests(id: String): Int = entries[id]?.requests?.get() ?: 0
+
     /**
      * Publishes [source]. For HLS it reads the playlists now: the TV needs the
      * length, and the continuous stream needs the segment list.
@@ -142,14 +172,14 @@ object Relay {
     suspend fun publish(context: Context, source: RelaySource, userAgent: String, maxHeight: Int): RelayMedia = withContext(Dispatchers.IO) {
         start(context)
         val factory: DataSource.Factory = when (source) {
-            is RelaySource.Network -> OkHttpDataSource.Factory(StreamStore.httpClient).setUserAgent(userAgent).setDefaultRequestProperties(source.headers)
+            is RelaySource.Network -> com.animeorbit.app.site.HostStreams.Factory(OkHttpDataSource.Factory(StreamStore.httpClient).setUserAgent(userAgent).setDefaultRequestProperties(source.headers))
             is RelaySource.Saved -> StreamStore.dataSource(context, source.record, userAgent, offline = true)
             is RelaySource.File -> DefaultDataSource.Factory(context)
         }
         val id = token(8)
         val hlsUrl = when (source) {
             is RelaySource.Network -> source.url.takeIf { source.isHls }
-            is RelaySource.Saved -> source.record.streamUrl.takeIf { !it.substringBefore('?').endsWith(".mp4", true) }
+            is RelaySource.Saved -> source.record.streamUrl.takeIf { !source.record.isProgressiveStream }
             is RelaySource.File -> null
         }
         if (hlsUrl == null) {
@@ -170,6 +200,8 @@ object Relay {
         val first = parser.parse(Uri.parse(finalUrl), ByteArrayInputStream(bytes))
         var media: HlsMediaPlaylist? = first as? HlsMediaPlaylist
         var separateAudio = false
+        var variantUrl = finalUrl
+        var variantFormat: androidx.media3.common.Format? = null
         if (first is HlsMultivariantPlaylist) {
             val variants = first.variants
             val chosen = keep?.variant?.let { variants.getOrNull(it) }
@@ -177,6 +209,8 @@ object Relay {
                 ?: variants.maxByOrNull { it.format.bitrate }
                 ?: throw IOException("Empty playlist")
             separateAudio = chosen.audioGroupId != null && first.audios.any { it.groupId == chosen.audioGroupId && it.url != null }
+            variantUrl = chosen.url.toString()
+            variantFormat = chosen.format
             val (mediaBytes, mediaUrl) = readAll(factory, chosen.url.toString())
             media = parser.parse(Uri.parse(mediaUrl), ByteArrayInputStream(mediaBytes)) as? HlsMediaPlaylist
         }
@@ -188,7 +222,10 @@ object Relay {
             Segment(UriUtil.resolve(playlist.baseUri, segment.url), segment.relativeStartTimeUs, segment.byteRangeOffset, segment.byteRangeLength,
                 segment.fullSegmentEncryptionKeyUri?.let { UriUtil.resolve(playlist.baseUri, it) }, iv)
         }
-        entries[id] = Entry(source, factory, hlsUrl, keep, segments)
+        val entry = Entry(source, factory, hlsUrl, keep, segments)
+        if (!separateAudio && !fmp4) entry.master = runCatching { masterWithCodecs(entry, playlist, variantUrl, variantFormat) }
+            .onFailure { Log.w(TAG, "could not probe the codecs", it) }.getOrNull()
+        entries[id] = entry
         RelayMedia(id, base(id) + "index.m3u8", null, null, if (joinable) base(id) + "video.ts" else null,
             playlist.durationUs / 1000, fmp4, segments.map { it.startUs / 1000 })
     }
@@ -215,8 +252,17 @@ object Relay {
                 if (request.method != "GET" && request.method != "HEAD") return respond(output, 405, "Method Not Allowed")
                 if (request.secret != secret) return respond(output, 404, "Not Found")
                 val entry = entries[request.id] ?: return respond(output, 404, "Not Found")
+                entry.requests.incrementAndGet()
+                Log.i(TAG, "${request.method} ${request.name} from ${socket.inetAddress.hostAddress} (${headers["user-agent"] ?: "?"})")
                 val head = request.method == "HEAD"
+                val master = entry.master
                 when {
+                    request.name == "index.m3u8" && master != null -> {
+                        val bytes = master.toByteArray(Charsets.UTF_8)
+                        writeHead(output, 200, "OK", mapOf("Content-Type" to Mime.HLS, "Content-Length" to bytes.size.toString(), "Cache-Control" to "no-cache"))
+                        if (!head) output.write(bytes)
+                        output.flush()
+                    }
                     request.name == "index.m3u8" && entry.playlistUrl != null ->
                         servePlaylist(output, entry, entry.playlistUrl, HlsRewrite.Kind.PLAYLIST, head)
                     request.name == "video.ts" && entry.segments.isNotEmpty() ->
@@ -278,15 +324,31 @@ object Relay {
 
     /**
      * One MPEG-TS segment, without the picture some hosts put in front of it
-     * (see [TsAlign]). Segments are a few MB, so it is read whole and sent with
-     * its exact length; range requests get the whole segment.
+     * (see [TsAlign]); range requests get the whole segment. Only its start is
+     * buffered (to find the disguise), the rest is passed on as it arrives: the
+     * TV starts on the first bytes instead of waiting for the whole few MB.
      */
     private fun serveSegment(output: OutputStream, entry: Entry, url: String, head: Boolean) {
-        val bytes = try { readAll(entry.factory, url).first } catch (error: IOException) { return respond(output, 502, "Bad Gateway") }
-        val start = TsAlign.syncOffset(bytes)
-        writeHead(output, 200, "OK", mapOf("Content-Type" to Mime.TS, "Content-Length" to (bytes.size - start).toString()))
-        if (!head) output.write(bytes, start, bytes.size - start)
-        output.flush()
+        val source = entry.factory.createDataSource()
+        try {
+            val total = try { source.open(DataSpec.Builder().setUri(url).build()) } catch (error: IOException) { return respond(output, 502, "Bad Gateway") }
+            val first = ByteArray(80 * 1024) // TsAlign looks at most 64 KB in
+            var filled = 0
+            while (filled < first.size) {
+                val read = source.read(first, filled, first.size - filled)
+                if (read == C.RESULT_END_OF_INPUT) break
+                filled += read
+            }
+            val start = TsAlign.syncOffset(first, filled)
+            val headers = linkedMapOf("Content-Type" to Mime.TS)
+            if (total != C.LENGTH_UNSET.toLong()) headers["Content-Length"] = (total - start).toString()
+            writeHead(output, 200, "OK", headers)
+            if (!head) {
+                output.write(first, start, filled - start)
+                if (filled == first.size) copy(source, output)
+            }
+            output.flush()
+        } finally { runCatching { source.close() } }
     }
 
     /** The HLS segments one after another: one MPEG-TS stream, starting at [startSeconds]. */
@@ -342,6 +404,10 @@ object Relay {
         val text = StringBuilder("HTTP/1.1 $status $reason\r\n")
         // Google Cast receivers load HLS with XHR from another origin.
         text.append("Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\n")
+        text.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\r\n")
+        // The receiver page is public (https) and the phone a private address:
+        // newer Cast firmware asks first (Private Network Access) and needs this yes.
+        text.append("Access-Control-Allow-Private-Network: true\r\n")
         text.append("Access-Control-Expose-Headers: Content-Length, Content-Range\r\n")
         text.append("Connection: close\r\nServer: AnimeOrbit/1.0 UPnP/1.0 DLNADOC/1.50\r\n")
         headers.forEach { (name, value) -> text.append("$name: $value\r\n") }

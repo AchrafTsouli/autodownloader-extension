@@ -25,8 +25,8 @@ android {
         applicationId = "com.animeorbit.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         manifestPlaceholders["appLabel"] = "Anime Orbit"
     }
 

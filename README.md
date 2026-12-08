@@ -86,6 +86,16 @@ To build updates on another computer:
 
 If the build prints "keystore.properties not found", step 3 is missing and the phone will refuse that update.
 
+## Publishing Android updates
+
+Installed apps check this repository's GitHub Releases when they open (at most every 6 hours) and in Settings › Updates. They offer any release tagged `android-v<version>` whose version is newer than theirs, with the APK attached, then download it and open Android's installer. The first time, Android asks to allow Anime Orbit to install apps. The library and downloads are kept.
+
+1. Raise `versionCode` and `versionName` in `android/app/build.gradle.kts`.
+2. Sign in to GitHub once on this computer: `gh auth login`.
+3. Run `.\tools\release-android.ps1 -Notes "What changed"` (add `-Draft` to check the release on GitHub first, then publish it there).
+
+The script runs the unit tests, builds the signed release, keeps a copy in `output/release/`, and creates the release. An APK signed with another key is refused by phones, so updates must be built where `keystore.properties` points to the release key.
+
 ## Moving the library between the extension and the phone
 
 - Extension → phone: export a backup in the extension's Settings, then Import it in the app (Settings › Backup).

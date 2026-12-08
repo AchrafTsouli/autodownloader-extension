@@ -82,12 +82,12 @@ object StreamStore {
 
     fun dataSource(context: Context, record: DownloadRecord, userAgent: String, offline: Boolean = false): CacheDataSource.Factory {
         val http = OkHttpDataSource.Factory(httpClient).setUserAgent(userAgent).setDefaultRequestProperties(record.headers)
-        return CacheDataSource.Factory().setCache(cache(context)).setUpstreamDataSourceFactory(if (offline) null else http)
+        return CacheDataSource.Factory().setCache(cache(context)).setUpstreamDataSourceFactory(if (offline) null else com.animeorbit.app.site.HostStreams.Factory(http))
     }
 
     fun mediaItem(record: DownloadRecord): MediaItem = MediaItem.Builder()
         .setUri(record.streamUrl)
-        .setMimeType(if (record.streamUrl.substringBefore('?').endsWith(".mp4", true)) MimeTypes.VIDEO_MP4 else MimeTypes.APPLICATION_M3U8)
+        .setMimeType(if (record.isProgressiveStream) MimeTypes.VIDEO_MP4 else MimeTypes.APPLICATION_M3U8)
         .apply { if (record.variant >= 0) setStreamKeys(listOf(StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_VARIANT, record.variant)) +
             record.audioTracks.map { StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_AUDIO, it) } +
             record.subtitleTracks.map { StreamKey(HlsMultivariantPlaylist.GROUP_INDEX_SUBTITLE, it) }) }
@@ -170,7 +170,7 @@ class StreamDownloadWorker(context: Context, params: WorkerParameters) : Corouti
      */
     private suspend fun downloadParallel(app: OrbitApp, start: DownloadRecord) = withContext(Dispatchers.IO) {
         val factory = StreamStore.dataSource(applicationContext, start, app.userAgent)
-        if (start.streamUrl.substringBefore('?').endsWith(".mp4", true)) {
+        if (start.isProgressiveStream) {
             var lastUpdate = 0L
             runInterruptible { CacheWriter(factory.createDataSource(), DataSpec(Uri.parse(start.streamUrl)), null) { length, cached, _ ->
                 val now = android.os.SystemClock.elapsedRealtime()

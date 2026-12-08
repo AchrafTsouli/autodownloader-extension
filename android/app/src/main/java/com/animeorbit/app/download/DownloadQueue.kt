@@ -135,7 +135,7 @@ class DownloadQueue(private val context: Context, private val library: Library) 
         library.addDownload(DownloadRecord(
             id = id, key = job.ref.key, slug = job.ref.slug, number = job.ref.number ?: 0, title = title,
             quality = quality, host = server, fileName = "$label [$quality]", poster = job.poster,
-            kind = "stream", streamUrl = stream.url, headers = stream.playbackHeaders(), state = "queued",
+            kind = "stream", streamUrl = stream.url, headers = stream.playbackHeaders(), state = "queued", progressive = !stream.isHls,
             automatic = job.automatic, unmeteredOnly = job.automatic && library.value.settings.autoDownloadWifiOnly
         ))
         StreamStore.enqueue(context, id)

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -197,6 +198,12 @@ fun CastPanel(app: OrbitApp, onBack: () -> Unit, onEpisodes: (() -> Unit)?) {
                     }
                     IconButton(onClick = { Casting.seekBy(10_000) }, enabled = !waiting) { Icon(Icons.Filled.Forward10, tr(app, "Forward 10 s", "تقديم 10 ث"), tint = Color.White) }
                     if (Casting.next != null) IconButton(onClick = { Casting.playNext() }) { Icon(Icons.Filled.SkipNext, tr(app, "Next episode", "الحلقة التالية"), tint = Color.White) }
+                }
+                // Same skip as the phone's player (Settings > Playback > skip length), for openings.
+                val skip = app.library.value.settings.skipSeconds
+                if (skip > 0) FilledTonalButton(onClick = { Casting.seekBy(skip * 1000L) }, enabled = !waiting) {
+                    Icon(Icons.Filled.FastForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(tr(app, "Skip intro (${skip}s)", "تخطي المقدمة (${skip} ث)"), Modifier.padding(start = 6.dp))
                 }
                 Casting.volume?.let { level ->
                     Row(verticalAlignment = Alignment.CenterVertically) {

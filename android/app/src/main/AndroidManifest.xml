@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- In-app updates from GitHub Releases (update/AppUpdates.kt). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
     <application
@@ -46,6 +48,8 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/orbit_widget_info" />
         </receiver>
+
+        <receiver android:name=".update.UpdateReceiver" android:exported="false" />
 
         <!-- Casting: keeps the session (and the phone's relay) alive, with media controls. -->
         <service

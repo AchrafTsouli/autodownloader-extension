@@ -89,7 +89,7 @@ fun NativeVideo(
     val player = remember(item) {
         val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(StreamStore.httpClient)
             .setUserAgent(app.userAgent).setDefaultRequestProperties(headers)
-        val source = androidx.media3.datasource.DefaultDataSource.Factory(activity, dataSource ?: http)
+        val source = androidx.media3.datasource.DefaultDataSource.Factory(activity, dataSource ?: com.animeorbit.app.site.HostStreams.Factory(http))
         val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
             .setBufferDurationsMs(15_000, 45_000, 1_000, 2_000)
             .setTargetBufferBytes(48 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build()

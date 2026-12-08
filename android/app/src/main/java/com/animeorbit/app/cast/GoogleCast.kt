@@ -2,6 +2,8 @@ package com.animeorbit.app.cast
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
@@ -24,7 +26,7 @@ import com.google.android.gms.common.images.WebImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -77,18 +79,45 @@ object GoogleCast {
             override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) = publish()
         }
         router.addCallback(selector, callback, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
+        hold(router)
         publish()
-        return { router.removeCallback(callback) }
+        return {
+            router.removeCallback(callback)
+            // Not at once: picking a TV closes the sheet just before connect() takes
+            // its own hold, and a gap with no discovery makes Android drop the route.
+            main.postDelayed({ release(router) }, 5_000)
+        }
+    }
+
+    // ---- Keeping Cast routes alive -------------------------------------------
+    // Android drops a Cast route ("no longer selectable") and ends its session as
+    // soon as no one asks for Cast discovery. The sheet asks while open; holds
+    // keep asking while connecting and casting. Main thread only.
+
+    private val main = Handler(Looper.getMainLooper())
+    private var holds = 0
+    private val keeper = object : MediaRouter.Callback() {}
+
+    private fun hold(router: MediaRouter) {
+        if (holds++ == 0) router.addCallback(selector, keeper, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY)
+    }
+
+    private fun release(router: MediaRouter) {
+        if (holds > 0 && --holds == 0) router.removeCallback(keeper)
     }
 
     /** Selects the route and waits until its Cast session is up. */
     private suspend fun connect(context: Context, routeId: String): CastTarget = withContext(Dispatchers.Main) {
-        val cast = context(context) ?: throw IllegalStateException("Google Cast is not available on this phone")
         val router = MediaRouter.getInstance(context.applicationContext)
-        val route = router.routes.firstOrNull { it.id == routeId } ?: throw IllegalStateException("The TV is no longer available")
+        // Held for the whole cast session; released by disconnect() or on failure.
+        hold(router)
+        var released = false
+        val release = { if (!released) { released = true; release(router) } }
+        val cast = context(context) ?: run { release(); throw IllegalStateException("Google Cast is not available on this phone") }
+        val route = router.routes.firstOrNull { it.id == routeId } ?: run { release(); throw IllegalStateException("The TV is no longer available") }
         cast.sessionManager.currentCastSession?.takeIf { it.isConnected && it.castDevice?.deviceId?.let { id -> routeId.contains(id) } == true }
-            ?.let { return@withContext GoogleCastTarget(cast, it, route.name) }
-        val session = withTimeout(30_000) {
+            ?.let { return@withContext GoogleCastTarget(cast, it, route.name, release) }
+        val session = try { withTimeoutOrNull(30_000) {
             suspendCancellableCoroutine<CastSession> { continuation ->
                 val listener = object : SessionManagerListener<CastSession> {
                     override fun onSessionStarted(session: CastSession, sessionId: String) {
@@ -102,7 +131,10 @@ object GoogleCast {
                     }
                     override fun onSessionStarting(session: CastSession) {}
                     override fun onSessionEnding(session: CastSession) {}
-                    override fun onSessionEnded(session: CastSession, error: Int) {}
+                    override fun onSessionEnded(session: CastSession, error: Int) {
+                        cast.sessionManager.removeSessionManagerListener(this, CastSession::class.java)
+                        if (continuation.isActive) continuation.resumeWithException(IllegalStateException("The TV closed the connection ($error)"))
+                    }
                     override fun onSessionResuming(session: CastSession, sessionId: String) {}
                     override fun onSessionResumeFailed(session: CastSession, error: Int) {}
                     override fun onSessionSuspended(session: CastSession, reason: Int) {}
@@ -111,13 +143,20 @@ object GoogleCast {
                 continuation.invokeOnCancellation { cast.sessionManager.removeSessionManagerListener(listener, CastSession::class.java) }
                 router.selectRoute(route)
             }
-        }
-        GoogleCastTarget(cast, session, route.name)
+        } } catch (error: Exception) { release(); throw error }
+        // A timeout must not pass for a cancellation: callers would show "Connecting…" forever.
+        if (session == null) { release(); throw IllegalStateException("The TV did not answer. Check that it is on and on the same Wi-Fi.") }
+        GoogleCastTarget(cast, session, route.name, release)
     }
 }
 
 /** One connected Cast device. Every call runs on the main thread, as the framework requires. */
-class GoogleCastTarget(private val cast: CastContext, private val session: CastSession, override val name: String) : CastTarget {
+class GoogleCastTarget(
+    private val cast: CastContext,
+    private val session: CastSession,
+    override val name: String,
+    private val releaseRoutes: () -> Unit
+) : CastTarget {
     override val kind = CastKind.GOOGLE_CAST
     private var loadedDuration = 0L
     private var started = false
@@ -184,5 +223,8 @@ class GoogleCastTarget(private val cast: CastContext, private val session: CastS
     override suspend fun volume(): Int? = withContext(Dispatchers.Main) { runCatching { (session.volume * 100).toInt() }.getOrNull() }
     override suspend fun setVolume(percent: Int) = withContext(Dispatchers.Main) { runCatching { session.volume = percent.coerceIn(0, 100) / 100.0 }; Unit }
 
-    override suspend fun disconnect() = withContext(Dispatchers.Main) { cast.sessionManager.endCurrentSession(true) }
+    override suspend fun disconnect() = withContext(Dispatchers.Main) {
+        cast.sessionManager.endCurrentSession(true)
+        releaseRoutes()
+    }
 }

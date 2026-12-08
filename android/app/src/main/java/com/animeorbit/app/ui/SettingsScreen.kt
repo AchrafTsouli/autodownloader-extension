@@ -111,11 +111,19 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
 
         Section("Site") { SiteSection(app) }
 
+        Section("Updates") { com.animeorbit.app.update.UpdateSection(app) }
+
         Section("Playback") {
             Label("Preferred quality")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Auto", "4K", "FHD", "HD", "SD").forEach { q ->
                     FilterChip(selected = settings.quality == q, onClick = { app.library.settings { it.copy(quality = q) } }, label = { Text(q) })
+                }
+            }
+            Label(tr(app, "Quality on the TV (casting)", "الجودة على التلفاز (البث)"))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("4K", "FHD", "HD", "SD").forEach { q ->
+                    FilterChip(selected = settings.castQuality == q, onClick = { app.library.settings { it.copy(castQuality = q) } }, label = { Text(q) })
                 }
             }
             Toggle("Play the next episode automatically", settings.autoNext) { v -> app.library.settings { it.copy(autoNext = v) } }

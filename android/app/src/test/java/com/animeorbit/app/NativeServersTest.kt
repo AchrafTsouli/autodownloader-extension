@@ -14,28 +14,30 @@ class NativeServersTest {
         val s = settings(emptyMap())
         assertTrue(NativeServers.confirmed("hgcloud", s))
         assertTrue(NativeServers.confirmed("HGCloud", s))
-        assertFalse(NativeServers.worthTrying("mega", s))
+        // MEGA and videa are read by HostStreams: always native, never banned by failures.
+        assertTrue(NativeServers.confirmed("mega", s))
+        assertTrue(NativeServers.worthTrying("videa", settings(mapOf("videa" to -2))))
         assertEquals(emptyMap<String, Int>(), NativeServers.record(emptyMap(), "mega", true))
         assertEquals(emptyMap<String, Int>(), NativeServers.record(emptyMap(), "hgcloud", false))
     }
 
     @Test fun untestedServerIsTriedTwiceThenSkipped() {
         var scores = emptyMap<String, Int>()
-        assertEquals("untested", NativeServers.status("videa", settings(scores)))
-        scores = NativeServers.record(scores, "videa", false)
-        assertTrue("one failure: still tried", NativeServers.worthTrying("videa", settings(scores)))
-        scores = NativeServers.record(scores, "videa", false)
-        assertFalse("two failures: embedded player only", NativeServers.worthTrying("videa", settings(scores)))
-        assertEquals("web", NativeServers.status("videa", settings(scores)))
-        assertEquals(-2, NativeServers.record(scores, "videa", false)["videa"])
+        assertEquals("untested", NativeServers.status("newhost", settings(scores)))
+        scores = NativeServers.record(scores, "newhost", false)
+        assertTrue("one failure: still tried", NativeServers.worthTrying("newhost", settings(scores)))
+        scores = NativeServers.record(scores, "newhost", false)
+        assertFalse("two failures: embedded player only", NativeServers.worthTrying("newhost", settings(scores)))
+        assertEquals("web", NativeServers.status("newhost", settings(scores)))
+        assertEquals(-2, NativeServers.record(scores, "newhost", false)["newhost"])
     }
 
     @Test fun successMakesNativeAndOneFailureOnlyResets() {
-        var scores = NativeServers.record(emptyMap(), "Yourupload", true)
-        assertTrue(NativeServers.confirmed("yourupload", settings(scores)))
-        scores = NativeServers.record(scores, "yourupload", false)
-        assertEquals("a working server that fails once is untested again, not banned", "untested", NativeServers.status("yourupload", settings(scores)))
-        scores = NativeServers.record(scores, "yourupload", true)
-        assertEquals("native", NativeServers.status("yourupload", settings(scores)))
+        var scores = NativeServers.record(emptyMap(), "Otherhost", true)
+        assertTrue(NativeServers.confirmed("otherhost", settings(scores)))
+        scores = NativeServers.record(scores, "otherhost", false)
+        assertEquals("a working server that fails once is untested again, not banned", "untested", NativeServers.status("otherhost", settings(scores)))
+        scores = NativeServers.record(scores, "otherhost", true)
+        assertEquals("native", NativeServers.status("otherhost", settings(scores)))
     }
 }

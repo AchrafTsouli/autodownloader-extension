@@ -123,12 +123,14 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
         val confirmed = NativeServers.confirmed(source.label, app.library.value.settings)
         mode = PlayMode.Loading("${source.label} ${source.quality}" + if (confirmed) "…" else tr(app, " · testing native playback…", " · تجربة التشغيل الأصلي…"))
         val stream = attempt { activity.engine.resolveStream(source.token, if (confirmed) 15_000 else 12_000) }
-        learn(source.label, stream != null)
+        // A file the host removed says nothing about the server.
+        if (stream != null || !activity.engine.isGone(source.token)) learn(source.label, stream != null)
         if (stream != null) { mode = PlayMode.Native(stream, source); return true }
         return false
     }
     suspend fun select(source: SiteSource, tryNative: Boolean = true): Boolean {
         if (tryNative && NativeServers.worthTrying(source.label, app.library.value.settings) && playNative(source)) return true
+        if (activity.engine.isGone(source.token)) return false
         mode = PlayMode.Loading("${tr(app, "Opening", "جارٍ فتح")} ${source.label} ${source.quality}…")
         val sandbox = try { activity.engine.prepareStream(source.token) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { return false }
         mode = PlayMode.Web(source.token, sandbox, source)
@@ -215,7 +217,7 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                 val record = (current as? PlayMode.Local)?.record
                 val native = current as? PlayMode.Native
                 val media = remember(current) {
-                    native?.let { MediaItem.Builder().setUri(it.stream.url).apply { if (it.stream.isHls) setMimeType(MimeTypes.APPLICATION_M3U8) }.build() }
+                    native?.let { MediaItem.Builder().setUri(it.stream.url).setMimeType(if (it.stream.isHls) MimeTypes.APPLICATION_M3U8 else MimeTypes.VIDEO_MP4).build() }
                         ?: record?.let { if (it.isStream) StreamStore.mediaItem(it) else app.downloads.playableUri(it.id)?.let(MediaItem::fromUri) }
                 }
                 if (media != null) key(ref.key, media.localConfiguration?.uri) {
@@ -260,7 +262,7 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
                         }
                     }
                 }) {
-                    WebVideo(current.token, current.sandbox)
+                    WebVideo(current.token, current.sandbox, activity.engine.referrerPolicy(current.token))
                     AnimatedVisibility(barVisible && !activity.inPip, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
                         PlayerBar(app, title, { navigator.back() }, if (ref.isMovie) null else ({ episodeSheet = true }), { sourceSheet = true }, next?.let { { nextEpisode() } }) {
                             BarIcon(Icons.Filled.CheckCircle, tr(app, "Mark watched", "تمت المشاهدة")) {
@@ -283,13 +285,13 @@ fun PlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Navigator, ro
     if (episodeSheet) EpisodePicker(app, episodes, ref, { episodeSheet = false }, { episodeSheet = false; go(it) })
     if (sourceSheet) SourcesSheet(app, settings, PlaybackPolicy.ordered(servers, settings), (mode as? PlayMode.Native)?.server ?: (mode as? PlayMode.Web)?.server,
         enabled = !switching, dismiss = { sourceSheet = false },
-        pick = { source -> sourceSheet = false; failed.remove(source.token); scope.launch { switching = true; try { if (!select(source)) mode = PlayMode.Failed("Source unavailable") } finally { switching = false } } },
+        pick = { source -> sourceSheet = false; failed.remove(source.token); scope.launch { switching = true; try { if (!select(source)) mode = PlayMode.Failed(if (activity.engine.isGone(source.token)) tr(app, "${source.label} removed this file. Pick another server.", "${source.label} حذف هذا الملف. اختر سيرفرًا آخر.") else tr(app, "Source unavailable", "المصدر غير متاح")) } finally { switching = false } } },
         refresh = { sourceSheet = false; failed.clear(); preferNetwork = true; scope.launch { load(fresh = true) } })
     if (sleepSheet) SleepSheet(app, endOfEpisodeAvailable = mode !is PlayMode.Web) { sleepSheet = false }
     if (castSheet) CastSheet(app, dismiss = { castSheet = false }) { device ->
         castSheet = false
         val known = when (val current = mode) {
-            is PlayMode.Native -> CastSource.Stream(current.stream)
+            is PlayMode.Native -> CastSource.Stream(current.stream, current.server.label)
             is PlayMode.Local -> CastSource.Saved(current.record)
             else -> null
         }
@@ -362,13 +364,13 @@ fun OfflinePlayerScreen(app: OrbitApp, activity: MainActivity, navigator: Naviga
  * hosts and navigations away are blocked.
  */
 @Composable
-private fun WebVideo(token: String, sandbox: Any?) {
+private fun WebVideo(token: String, sandbox: Any?, referrerPolicy: String) {
     val html = """
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
         iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0}</style></head>
         <body>
-        <iframe src="/watch/stream-gate/$token" ${SessionEngine.sandboxAttr(sandbox)} referrerpolicy="no-referrer"
+        <iframe src="/watch/stream-gate/$token" ${SessionEngine.sandboxAttr(sandbox)} referrerpolicy="$referrerPolicy"
           allow="autoplay *; encrypted-media *; picture-in-picture *; fullscreen *" allowfullscreen></iframe></body></html>
     """.trimIndent()
     key(token) { AndroidView(

@@ -209,6 +209,7 @@ private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
         // The session engine must stay attached to the window so the site's
         // scripts keep running; it is 1 dp and invisible.
         AndroidView(factory = { activity.engine.webView }, modifier = Modifier.size(1.dp).alpha(0f))
+        com.animeorbit.app.update.UpdatePrompt(app)
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 // Tabs under an open screen stop redrawing until they are visible again.

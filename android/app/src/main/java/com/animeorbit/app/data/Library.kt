@@ -71,14 +71,20 @@ data class DownloadRecord(
     val bytes: Long = 0,
     val error: String = "",
     val unmeteredOnly: Boolean = false,
-    val automatic: Boolean = false
+    val automatic: Boolean = false,
+    /** A single video file (MP4, MEGA, videa) rather than an HLS playlist. */
+    val progressive: Boolean = false
 ) {
     val isStream get() = kind == "stream"
+    /** Older records only knew HLS and `.mp4` addresses. */
+    val isProgressiveStream get() = progressive || streamUrl.substringBefore('?').endsWith(".mp4", true) || streamUrl.startsWith("mega://")
 }
 
 @Serializable
 data class Settings(
     val quality: String = "FHD",
+    /** Quality sent to the TV when casting; separate so a data-saving phone setting does not shrink the TV picture. */
+    val castQuality: String = "FHD",
     val serverOrder: List<String> = listOf("hgcloud", "videa", "videas", "mega"),
     // Workupload and Gofile serve the MP4 itself; MediaFire serves a .zip that needs unzipping.
     val downloadHosts: List<String> = listOf("workupload", "gofile", "mediafire", "send"),

@@ -1,5 +1,7 @@
 package com.animeorbit.app.cast
 
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,22 +22,37 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The episode on the TV. */
 data class CastEpisode(val ref: EpisodeRef, val title: String, val poster: String)
 
 /** A source the phone already has: the stream its own player found, or a saved episode. */
 sealed interface CastSource {
-    data class Stream(val stream: CapturedStream) : CastSource
+    data class Stream(val stream: CapturedStream, val server: String? = null) : CastSource
     data class Saved(val record: DownloadRecord) : CastSource
 }
 
-private class CastFailure(message: String) : Exception(message)
+/** [serverProblem]: the TV reached the video but could not play it, so another server may work. */
+private class CastFailure(message: String, val serverProblem: Boolean = false) : Exception(message)
+
+/**
+ * The site engine times out with TimeoutCancellationException, a kind of
+ * cancellation: let through, it would end the cast silently and leave the
+ * panel on "Trying…" forever. Turned into an ordinary failure instead.
+ */
+private suspend fun <T> timeoutAsFailure(block: suspend () -> T): T =
+    try { block() } catch (timeout: TimeoutCancellationException) { throw CastFailure("The site did not answer in time") }
+
+private const val LOCAL_NETWORK ="android.permission.ACCESS_LOCAL_NETWORK"
+/** How long the TV may take to start a video before the panel says what went wrong. */
+private const val LOAD_TIMEOUT_MS = 45_000L
 
 /**
  * The cast session: one TV, one episode at a time. It lives outside any
@@ -73,6 +90,15 @@ object Casting {
     private var sleepJob: Job? = null
     private var episodes: List<Int> = emptyList()
     private var endedHandled = false
+    /** When the TV accepted the current video; null once it has started playing. */
+    private var waitingSince: Long? = null
+    /** The server on the TV now (null: the phone's saved copy). */
+    private var server: String? = null
+    /** Servers that failed on the TV for this episode; the next try skips them. */
+    private val failedServers = mutableSetOf<String>()
+    private var failedFor: String? = null
+    /** At most this many automatic server changes per episode. */
+    private const val MAX_SWITCHES = 3
 
     private fun text(en: String, ar: String) = app?.let { tr(it, en, ar) } ?: en
 
@@ -91,7 +117,9 @@ object Casting {
         loadJob = scope.launch {
             try {
                 target = device.connect()
-                load(episode, startMs, known)
+                try { load(episode, startMs, known) } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
+                    if (error is CastFailure && error.serverProblem && tryAnotherServer(startMs)) { poll(); return@launch } else throw error
+                }
                 poll()
             } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 Log.w(TAG, "cast start failed", error)
@@ -111,9 +139,28 @@ object Casting {
         loadJob = scope.launch {
             try { load(episode, from, known) } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) {
                 Log.w(TAG, "cast load failed", error)
+                if (error is CastFailure && error.serverProblem && tryAnotherServer(from)) return@launch
                 fail(error.message ?: text("The TV could not play this episode", "تعذر تشغيل الحلقة على التلفاز"))
             }
         }
+    }
+
+    /**
+     * The server failed on the TV (it could not open it, got stuck, or stopped
+     * with an error mid-episode): try the episode's next server from the same
+     * position, as the phone's player does. False when nothing is left to try.
+     */
+    private fun tryAnotherServer(positionMs: Long): Boolean {
+        val current = episode ?: return false
+        val failed = server ?: return false
+        if (failedFor != current.ref.key) { failedServers.clear(); failedFor = current.ref.key }
+        if (failedServers.size >= MAX_SWITCHES) return false
+        failedServers += failed
+        Log.w(TAG, "$failed failed on the TV, trying another server at ${positionMs / 1000}s")
+        problem = false
+        playEpisode(current, positionMs.coerceAtLeast(0))
+        message = text("$failed did not work on the TV, trying another server…", "لم يعمل $failed على التلفاز، تجربة سيرفر آخر…")
+        return true
     }
 
     /** Tries again from the last known position, with freshly found sources. */
@@ -129,43 +176,65 @@ object Casting {
         endedHandled = false
         status = RemoteStatus(RemoteState.LOADING, startMs, 0)
         message = text("Finding a source…", "جارٍ البحث عن سيرفر…")
+        // Without it Android 17 silently drops the TV's requests to the phone.
+        if (Build.VERSION.SDK_INT >= 37 && app.checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED)
+            throw CastFailure(text("Allow Anime Orbit to use the local network (Settings › Apps › Anime Orbit › Permissions), then try again",
+                "اسمح لـ Anime Orbit باستخدام الشبكة المحلية (الإعدادات › التطبيقات › Anime Orbit › الأذونات) ثم أعد المحاولة"))
+        val started = System.currentTimeMillis()
         val source = relaySource(app, episode.ref, known)
         message = text("Sending to ${target.name}…", "جارٍ الإرسال إلى ${target.name}…")
         media?.let { Relay.release(it.id) }
-        val height = PlaybackPolicy.height(app.library.value.settings.quality).takeIf { it > 0 } ?: 1080
-        val published = Relay.publish(app, source, app.userAgent, height)
+        val published = try { Relay.publish(app, source, app.userAgent, castHeight(app)) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { throw CastFailure(error.message ?: text("Could not read this server", "تعذرت قراءة السيرفر"), serverProblem = true) }
         media = published
         val subtitle = episode.ref.number?.let { "E$it" } ?: text("Movie", "فيلم")
-        target.load(CastItem(episode.title, subtitle, episode.poster, published), startMs)
+        waitingSince = null
+        val loaded = try { withTimeoutOrNull(LOAD_TIMEOUT_MS) { target.load(CastItem(episode.title, subtitle, episode.poster, published), startMs) } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { throw CastFailure(error.message ?: text("The TV could not open the video", "تعذر على التلفاز فتح الفيديو"), serverProblem = true) }
+        loaded ?: throw CastFailure(stuckReason(published), serverProblem = Relay.requests(published.id) > 0)
+        Log.i(TAG, "${server ?: "saved copy"} sent to the TV in ${System.currentTimeMillis() - started} ms")
+        waitingSince = System.currentTimeMillis()
         message = null
         CastService.refresh()
         scope.launch { refreshEpisodes(app, episode.ref) }
     }
 
     private suspend fun relaySource(app: OrbitApp, ref: EpisodeRef, known: CastSource?): RelaySource {
+        val skip = if (failedFor == ref.key) failedServers.toSet() else emptySet()
         when (known) {
-            is CastSource.Stream -> return RelaySource.Network(known.stream.url, known.stream.playbackHeaders(), known.stream.isHls)
-            is CastSource.Saved -> return savedSource(app, known.record)
+            is CastSource.Stream -> if (known.server == null || known.server !in skip) {
+                server = known.server
+                return RelaySource.Network(known.stream.url, known.stream.playbackHeaders(), known.stream.isHls)
+            }
+            is CastSource.Saved -> { server = null; return savedSource(app, known.record) }
             null -> {}
         }
         withContext(Dispatchers.IO) { app.downloads.completed(ref.key) }?.let { record ->
-            runCatching { return savedSource(app, record) }
+            runCatching { return savedSource(app, record).also { server = null } }
         }
         val engine = engine ?: throw CastFailure(text("Open Anime Orbit to load this episode", "افتح التطبيق لتحميل هذه الحلقة"))
-        val settings = app.library.value.settings
-        val servers = engine.sources(ref).filter { it.kind == "players" }
+        // The TV's own quality (Settings > Playback), not the phone's.
+        val settings = app.library.value.settings.let { it.copy(quality = it.castQuality) }
+        val servers = timeoutAsFailure { engine.sources(ref) }.filter { it.kind == "players" && it.label !in skip }
         // Only servers that hand over a video address can be cast; the embedded players cannot.
-        for (server in PlaybackPolicy.ordered(servers, settings).filter { NativeServers.worthTrying(it.label, app.library.value.settings) }) {
-            message = text("Trying ${server.label} ${server.quality}…", "تجربة ${server.label} ${server.quality}…")
-            val confirmed = NativeServers.confirmed(server.label, app.library.value.settings)
-            val stream = try { engine.resolveStream(server.token, if (confirmed) 15_000 else 12_000) }
+        for (candidate in PlaybackPolicy.ordered(servers, settings).filter { NativeServers.worthTrying(it.label, app.library.value.settings) }) {
+            message = text("Trying ${candidate.label} ${candidate.quality}…", "تجربة ${candidate.label} ${candidate.quality}…")
+            val confirmed = NativeServers.confirmed(candidate.label, app.library.value.settings)
+            val stream = try { timeoutAsFailure { engine.resolveStream(candidate.token, if (confirmed) 15_000 else 12_000, castHeight(app)) } }
                 catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
-            app.library.settings { it.copy(nativeScores = NativeServers.record(it.nativeScores, server.label, stream != null)) }
-            if (stream != null) return RelaySource.Network(stream.url, stream.playbackHeaders(), stream.isHls)
+            app.library.settings { it.copy(nativeScores = NativeServers.record(it.nativeScores, candidate.label, stream != null)) }
+            if (stream != null) {
+                server = candidate.label
+                return RelaySource.Network(stream.url, stream.playbackHeaders(), stream.isHls)
+            }
         }
         throw CastFailure(text("None of this episode's servers can be cast. Use screen mirroring (Smart View) instead.",
             "لا يمكن إرسال أي سيرفر لهذه الحلقة. استخدم انعكاس الشاشة (Smart View)."))
     }
+
+    private fun castHeight(app: OrbitApp) = PlaybackPolicy.height(app.library.value.settings.castQuality).takeIf { it in 1..4320 } ?: 1080
 
     private fun savedSource(app: OrbitApp, record: DownloadRecord): RelaySource =
         if (record.isStream) RelaySource.Saved(record)
@@ -200,12 +269,26 @@ object Casting {
                     continue
                 }
                 status = current
+                // A TV that never starts would otherwise show "loading" forever.
+                val since = waitingSince
+                if (current.state == RemoteState.PLAYING || current.state == RemoteState.PAUSED) waitingSince = null
+                else if (since != null && now - since > LOAD_TIMEOUT_MS &&
+                    (current.state == RemoteState.LOADING || current.state == RemoteState.BUFFERING)) {
+                    waitingSince = null
+                    val reason = media?.let(::stuckReason) ?: text("The TV did not start the video", "لم يبدأ التلفاز تشغيل الفيديو")
+                    // Only a TV that reached the phone may do better with another server.
+                    if (media?.let { Relay.requests(it.id) } == 0 || !tryAnotherServer(current.positionMs)) fail(reason)
+                    continue
+                }
                 if (now - lastVolume > 5_000) { lastVolume = now; volume = runCatching { target.volume() }.getOrNull() ?: volume }
                 if (current.state == RemoteState.PLAYING && current.durationMs > 0 && now - lastSave >= 10_000) { lastSave = now; saveProgress(current) }
                 when (current.state) {
                     RemoteState.ENDED -> if (!endedHandled) { endedHandled = true; finished(current) }
                     RemoteState.STOPPED -> { saveProgress(current); fail(text("Playback stopped on the TV", "توقف التشغيل على التلفاز")) }
-                    RemoteState.ERROR -> fail(current.error ?: text("The TV could not play this source", "تعذر تشغيل السيرفر على التلفاز"))
+                    RemoteState.ERROR -> {
+                        val at = current.positionMs.takeIf { it > 0 } ?: episode?.ref?.let { app?.library?.value?.progressOf(it)?.positionMs } ?: 0
+                        if (!tryAnotherServer(at)) fail(current.error ?: text("The TV could not play this source", "تعذر تشغيل السيرفر على التلفاز"))
+                    }
                     else -> {}
                 }
                 CastService.refresh()
@@ -247,6 +330,18 @@ object Casting {
         val current = episode ?: return
         val number = next ?: return
         playEpisode(CastEpisode(EpisodeRef(current.ref.slug, number), current.title, current.poster), startMs = null)
+    }
+
+    /** Why the TV is stuck: it never reached the phone, or it got the video and could not play it. */
+    private fun stuckReason(published: RelayMedia): String {
+        val requests = Relay.requests(published.id)
+        Log.w(TAG, "TV stuck loading; it made $requests requests to the phone")
+        return if (requests == 0) text(
+            "The TV never reached the phone. Put both on the same Wi-Fi (not a guest network) and allow Anime Orbit to use the local network.",
+            "لم يتصل التلفاز بالهاتف. ضع الجهازين على نفس شبكة Wi-Fi (ليست شبكة ضيوف) واسمح لـ Anime Orbit باستخدام الشبكة المحلية.")
+        else text(
+            "The TV reached the phone but could not play this server. Try again, or use screen mirroring.",
+            "اتصل التلفاز بالهاتف لكنه لم يستطع تشغيل هذا السيرفر. أعد المحاولة أو استخدم انعكاس الشاشة.")
     }
 
     private fun fail(reason: String) {

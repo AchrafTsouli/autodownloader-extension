@@ -11,7 +11,7 @@ fun uiText(text: String): String = if (LocalOrbitLanguage.current == "ar") ARABI
 
 private val ARABIC = mapOf(
     "Home" to "الرئيسية", "Browse" to "تصفح", "Schedule" to "الجدول", "Library" to "المكتبة", "Downloads" to "التحميلات",
-    "Settings" to "الإعدادات", "Playback" to "التشغيل", "Appearance" to "المظهر", "Backup" to "النسخ الاحتياطي", "About" to "حول التطبيق",
+    "Settings" to "الإعدادات", "Updates" to "التحديثات", "Playback" to "التشغيل", "Appearance" to "المظهر", "Backup" to "النسخ الاحتياطي", "About" to "حول التطبيق",
     "Watching" to "أشاهد حالياً", "Planning" to "أخطط للمشاهدة", "Completed" to "مكتمل", "On hold" to "متوقف مؤقتاً", "Dropped" to "متروك", "Rewatching" to "إعادة مشاهدة", "All" to "الكل",
     "Continue watching" to "متابعة المشاهدة", "New for you" to "جديد لك", "Search anime and movies" to "ابحث عن أنمي أو فيلم", "Search movies" to "ابحث عن فيلم", "Search anime" to "ابحث عن أنمي",
     "Could not reach WitAnime" to "تعذر الاتصال بالموقع", "Retry" to "إعادة المحاولة", "Back" to "رجوع", "Cancel" to "إلغاء", "Save" to "حفظ", "Done" to "تم", "Clear" to "مسح", "Any" to "الكل",

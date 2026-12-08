@@ -8,18 +8,24 @@ import com.animeorbit.app.data.Settings
  * Which streaming servers play in the app's own player (resume, gestures,
  * progress, auto-next, downloads) rather than the provider's embedded page.
  *
- * Only hgcloud was verified by hand. Every other server is tried natively once
+ * The servers in [KNOWN] were verified by hand. Any new server is tried natively once
  * per playback and the result is remembered in [Settings.nativeScores]: a
  * server that hands over a playable .m3u8/.mp4 becomes native, one that fails
  * twice goes straight to the embedded player afterwards, so learning never
  * makes loading slower for long.
  */
 object NativeServers {
-    /** Verified by hand. */
-    val KNOWN = setOf("hgcloud")
+    /**
+     * Every WitAnime player server, read by the app itself (each tested on the
+     * phone 8 Dec 2026): hgcloud and soraplay by the playlist/file their page
+     * loads, MEGA and videa by HostStreams, google (Drive), mail, mp4upload,
+     * yourupload and 4shared by EmbedHosts, yonaplay and videas by PlayerHubs.
+     * A removed file on one of them does not count against it.
+     */
+    val KNOWN = setOf("hgcloud", "mega", "videa", "videas", "yonaplay", "google", "yourupload", "mail", "mp4upload", "soraplay", "4shared")
 
-    /** MEGA decrypts the video inside its page, so there is never a stream address to hand to the player. */
-    val NEVER = setOf("mega")
+    /** Servers the app knows it cannot play itself. (MEGA and videa are read by HostStreams since 8 Dec 2026.) */
+    val NEVER = emptySet<String>()
 
     private fun key(label: String) = label.trim().lowercase()
 
