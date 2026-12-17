@@ -38,6 +38,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -103,11 +105,20 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
             } }) { Text(tr(app, "Import", "استيراد")) } },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { importPreview = null }) { Text(tr(app, "Cancel", "إلغاء")) } })
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(4.dp)) {
-            IconButton(onClick = { navigator.back() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Text(uiText("Settings"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    // The sidebar can open Settings at one section: scroll there once its place is known.
+    val scroll = rememberScrollState()
+    val spots = remember { androidx.compose.runtime.mutableStateMapOf<String, Int>() }
+    val wanted = app.ui.settingsSection
+    androidx.compose.runtime.LaunchedEffect(wanted) {
+        wanted ?: return@LaunchedEffect
+        // Sections above it can still grow for a moment (storage sizes, server lists), so follow it briefly.
+        kotlinx.coroutines.withTimeoutOrNull(1500) {
+            androidx.compose.runtime.snapshotFlow { spots[wanted] to scroll.maxValue }.collect { (y, _) -> if (y != null) scroll.scrollTo(y) }
         }
+        app.ui.settingsSection = null
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalSettingsSpots provides spots) {
+    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
 
         Section("Site") { SiteSection(app) }
 
@@ -243,7 +254,14 @@ fun SettingsScreen(app: OrbitApp, navigator: Navigator) {
             Text("Anime Orbit $version · personal app for ${settings.siteOrigin.removePrefix("https://")}", style = MaterialTheme.typography.bodySmall)
         }
     }
+    }
 }
+
+/** Where each section starts in the Settings column, so the sidebar can open one. */
+private val LocalSettingsSpots = androidx.compose.runtime.staticCompositionLocalOf<MutableMap<String, Int>> { mutableMapOf() }
+
+/** The sections, in page order, as the sidebar lists them. */
+val SETTINGS_SECTIONS = listOf("Site", "Updates", "Playback", "Appearance", "Downloads", "New-episode alerts", "Backup", "About")
 
 /**
  * WitAnime's address and a compatibility check. The check reads the home,
@@ -286,7 +304,10 @@ private fun SiteSection(app: OrbitApp) {
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val spots = LocalSettingsSpots.current
+    Column(Modifier.fillMaxWidth()
+        .onGloballyPositioned { spots[title] = it.positionInParent().y.toInt() }
+        .padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(uiText(title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
         content()
         HorizontalDivider(Modifier.padding(top = 8.dp))

@@ -93,4 +93,28 @@ class WitAnimeParserTest {
         val link = Jsoup.parse("<a href=\"https://example.com/anime/x\"><img src=\"p.jpg\"></a>", "https://example.com/").selectFirst("a")!!
         assertNull(WitAnimeParser.animeCard(link))
     }
+
+    @Test fun newEpisodesPage() {
+        // /new-episodes?page=2, saved 17 Dec 2026.
+        val page = WitAnimeParser.newEpisodes(text("new-episodes.json"))
+        assertEquals(2, page.page)
+        assertEquals(12, page.episodes.size)
+        assertTrue(page.hasOlder)
+        val first = page.episodes.first()
+        assertEquals("sekai-saikyou-no-majo-hajimemashita", first.slug)
+        assertEquals(11, first.number)
+        assertTrue(first.poster.startsWith("https://"))
+        assertTrue(first.title.isNotBlank())
+    }
+
+    @Test fun searchSuggestions() {
+        // /search/suggest?q=conan, saved 17 Dec 2026.
+        val cards = WitAnimeParser.suggestions(text("suggest.json"))
+        assertTrue(cards.isNotEmpty())
+        val series = cards.first()
+        assertEquals("meitantei-conan", series.slug)
+        assertTrue(!series.isMovie)
+        assertTrue(cards.any { it.isMovie && it.slug.startsWith("meitantei-conan-movie") })
+        assertTrue(cards.all { it.poster.startsWith("https://") && it.title.isNotBlank() })
+    }
 }

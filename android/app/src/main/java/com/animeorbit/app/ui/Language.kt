@@ -10,6 +10,11 @@ fun tr(app: OrbitApp, english: String, arabic: String): String = if (app.library
 fun uiText(text: String): String = if (LocalOrbitLanguage.current == "ar") ARABIC[text] ?: text else text
 
 private val ARABIC = mapOf(
+    "Saved" to "المحفوظات", "Earlier" to "قبل ذلك",
+    "New episodes" to "حلقات جديدة", "Latest episodes" to "أحدث الحلقات", "This season" to "هذا الموسم", "Most viewed" to "الأكثر مشاهدة",
+    "Movies" to "الأفلام", "History" to "السجل", "Watch" to "المشاهدة", "Discover" to "اكتشف", "My library" to "مكتبتي", "Offline" to "بدون إنترنت",
+    "Favorites" to "المفضلة", "Search" to "بحث", "Open menu" to "فتح القائمة", "Collapse" to "طي", "Expand" to "توسيع", "update" to "تحديث",
+    "Airs today" to "يعرض اليوم", "Site" to "الموقع", "Browse & filters" to "تصفح وتصفية",
     "Home" to "الرئيسية", "Browse" to "تصفح", "Schedule" to "الجدول", "Library" to "المكتبة", "Downloads" to "التحميلات",
     "Settings" to "الإعدادات", "Updates" to "التحديثات", "Playback" to "التشغيل", "Appearance" to "المظهر", "Backup" to "النسخ الاحتياطي", "About" to "حول التطبيق",
     "Watching" to "أشاهد حالياً", "Planning" to "أخطط للمشاهدة", "Completed" to "مكتمل", "On hold" to "متوقف مؤقتاً", "Dropped" to "متروك", "Rewatching" to "إعادة مشاهدة", "All" to "الكل",

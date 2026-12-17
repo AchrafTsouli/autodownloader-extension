@@ -22,8 +22,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -36,8 +34,6 @@ import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,9 +63,14 @@ import com.animeorbit.app.ui.PlayerScreen
 import com.animeorbit.app.ui.Route
 import com.animeorbit.app.ui.ScheduleScreen
 import com.animeorbit.app.ui.BrowseScreen
-import com.animeorbit.app.ui.TABS
 import com.animeorbit.app.ui.SettingsScreen
 import com.animeorbit.app.ui.SearchScreen
+import com.animeorbit.app.ui.MainShell
+import com.animeorbit.app.ui.NewEpisodesScreen
+import com.animeorbit.app.ui.ContinueWatchingScreen
+import com.animeorbit.app.ui.SiteRowsScreen
+import com.animeorbit.app.ui.SiteLists
+import com.animeorbit.app.ui.HistoryScreen
 
 class MainActivity : ComponentActivity() {
     lateinit var engine: SessionEngine
@@ -179,7 +180,7 @@ private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
     val library = app.library
     val language by com.animeorbit.app.ui.rememberLibrary(app) { it.settings.language }
     val overlay = navigator.overlay
-    BackHandler(enabled = overlay != null || navigator.tab != 0) { navigator.back() }
+    BackHandler(enabled = overlay != null || navigator.main != Route.Home) { navigator.back() }
 
     // Ask once for notification permission (new-episode alerts).
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -192,19 +193,14 @@ private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
         }
     }
 
-    // Tabs swipe left/right; the bottom bar and the pager follow each other.
-    val pager = rememberPagerState(initialPage = navigator.tab) { TABS.size }
-    LaunchedEffect(navigator.tab) { if (pager.currentPage != navigator.tab) pager.animateScrollToPage(navigator.tab) }
-    // Only a finished swipe changes the tab (a rotation briefly moves the pager through others).
-    LaunchedEffect(pager.settledPage) { navigator.tab = pager.settledPage }
-    // After a rotation the pager keeps its old offset and shows half of two tabs; snap it back.
-    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-    LaunchedEffect(configuration.screenWidthDp) { pager.scrollToPage(navigator.tab) }
+    // Each main destination keeps its scroll position while another one is showing.
+    val saved = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
 
     val fullScreen = overlay is Route.Player || overlay is Route.OfflinePlayer
     androidx.compose.runtime.CompositionLocalProvider(com.animeorbit.app.ui.LocalOrbitLanguage provides language,
         androidx.compose.ui.platform.LocalLayoutDirection provides
-        if (language == "ar") androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr) {
+        // Arabic changes the words only: the layout stays left to right, as in English.
+        androidx.compose.ui.unit.LayoutDirection.Ltr) {
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // The session engine must stay attached to the window so the site's
         // scripts keep running; it is 1 dp and invisible.
@@ -212,16 +208,27 @@ private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
         com.animeorbit.app.update.UpdatePrompt(app)
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                // Tabs under an open screen stop redrawing until they are visible again.
+                // The main destination under an open screen stops redrawing until it is visible again.
                 val covered = remember { androidx.compose.runtime.derivedStateOf { navigator.overlay != null } }
                 androidx.compose.runtime.CompositionLocalProvider(com.animeorbit.app.ui.LocalCovered provides covered) {
-                HorizontalPager(state = pager, beyondViewportPageCount = 1, key = { it }) { page ->
-                    when (TABS[page]) {
-                        Route.Home -> HomeScreen(app, navigator)
-                        Route.Browse -> BrowseScreen(app, navigator)
-                        Route.Schedule -> ScheduleScreen(app, navigator)
-                        Route.Library -> LibraryScreen(app, navigator)
-                        else -> DownloadsScreen(app, navigator)
+                MainShell(app, navigator, enabled = overlay == null) {
+                    val main = navigator.main
+                    saved.SaveableStateProvider(main.toString()) {
+                        when (main) {
+                            Route.Home -> HomeScreen(app, navigator)
+                            Route.NewEpisodes -> NewEpisodesScreen(app, navigator)
+                            Route.ContinueWatching -> ContinueWatchingScreen(app, navigator)
+                            Route.LatestEpisodes -> com.animeorbit.app.ui.LatestEpisodesScreen(app, navigator)
+                            Route.ThisSeason -> SiteRowsScreen(app, navigator, SiteLists.Kind.SEASON)
+                            Route.MostViewed -> SiteRowsScreen(app, navigator, SiteLists.Kind.MOST_VIEWED)
+                            Route.Movies -> SiteRowsScreen(app, navigator, SiteLists.Kind.MOVIES)
+                            Route.Browse -> BrowseScreen(app, navigator)
+                            Route.Schedule -> ScheduleScreen(app, navigator)
+                            Route.Library -> LibraryScreen(app, navigator)
+                            Route.History -> HistoryScreen(app, navigator)
+                            Route.Settings -> SettingsScreen(app, navigator)
+                            else -> DownloadsScreen(app, navigator)
+                        }
                     }
                 }
                 }
@@ -244,35 +251,14 @@ private fun OrbitRoot(activity: MainActivity, navigator: Navigator) {
                             is Route.Anime -> AnimeScreen(app, navigator, route)
                             is Route.Player -> PlayerScreen(app, activity, navigator, route)
                             is Route.OfflinePlayer -> OfflinePlayerScreen(app, activity, navigator, route)
-                            Route.Settings -> SettingsScreen(app, navigator)
                             Route.Search -> SearchScreen(app, navigator)
                             else -> {}
                         }
                     }
                 }
             }
-            if (!fullScreen) {
-                DownloadSheet(app.downloads, library, app.userAgent, activity.engine)
-                if (overlay == null) NavigationBar {
-                    tabItems.forEachIndexed { index, (_, label, icon) ->
-                        NavigationBarItem(
-                            selected = navigator.tab == index,
-                            onClick = { navigator.open(TABS[index]) },
-                            icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(if (language == "ar") mapOf("Home" to "الرئيسية", "Browse" to "تصفح", "Schedule" to "الجدول", "Library" to "المكتبة", "Downloads" to "التحميلات")[label] ?: label else label) }
-                        )
-                    }
-                }
-            }
+            if (!fullScreen) DownloadSheet(app.downloads, library, app.userAgent, activity.engine)
         }
     }
     }
 }
-
-private val tabItems = listOf(
-    Triple(Route.Home, "Home", Icons.Filled.Home),
-    Triple(Route.Browse, "Browse", Icons.Filled.Explore),
-    Triple(Route.Schedule, "Schedule", Icons.Filled.CalendarMonth),
-    Triple(Route.Library, "Library", Icons.Filled.VideoLibrary),
-    Triple(Route.Downloads, "Downloads", Icons.Filled.Download)
-)

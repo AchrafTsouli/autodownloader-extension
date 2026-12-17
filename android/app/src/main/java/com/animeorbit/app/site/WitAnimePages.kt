@@ -55,6 +55,22 @@ data class AnimeDetails(
 /** An episode from the site's newest-episodes sitemap, with its upload time. */
 data class Release(val slug: String, val number: Int, val at: Long)
 
+/** One page of the site's newest episodes, and whether an older page exists. */
+data class NewEpisodesPage(val page: Int, val episodes: List<EpisodeCard>, val hasOlder: Boolean)
+
+/** Keeps the site's cookies for this app session (the episode pager needs its session cookie). */
+private class SessionCookies : okhttp3.CookieJar {
+    private val cookies = java.util.concurrent.ConcurrentHashMap<String, okhttp3.Cookie>()
+    override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) {
+        cookies.forEach { this.cookies[it.domain + it.path + it.name] = it }
+    }
+    override fun loadForRequest(url: okhttp3.HttpUrl): List<okhttp3.Cookie> {
+        val now = System.currentTimeMillis()
+        cookies.values.removeAll { it.expiresAt < now }
+        return cookies.values.filter { it.matches(url) }
+    }
+}
+
 /** One anime or movie from the site's full catalogue (sitemaps carry the address only). */
 data class CatalogueEntry(val slug: String, val isMovie: Boolean) {
     /** "koori-no-jouheki-2nd-season" becomes "Koori No Jouheki 2nd Season". */
@@ -97,12 +113,25 @@ data class SiteCheck(val name: String, val ok: Boolean, val detail: String)
 class WitAnimePages(private val userAgent: String) {
     private val client = OkHttpClient.Builder()
         .callTimeout(25, TimeUnit.SECONDS)
+        .cookieJar(SessionCookies())
         .build()
 
     suspend fun home(): HomeData = withContext(Dispatchers.IO) { WitAnimeParser.home(load("/")) }
 
     /** /seasonal: this season's anime, then last season's most viewed. */
     suspend fun seasonal(): List<HomeRow> = withContext(Dispatchers.IO) { WitAnimeParser.seasonal(load("/seasonal")) }
+
+    /**
+     * One page (12 episodes) of the home page's "أحدث الحلقات" pager:
+     * /new-episodes?page=N answers JSON {page, html, hasOlder}. Tested
+     * 17 Dec 2026: four pages (48 episodes); it needs the site's session
+     * cookie, so a first refusal loads the home page and tries again.
+     */
+    suspend fun newEpisodes(page: Int): NewEpisodesPage = withContext(Dispatchers.IO) {
+        val url = "${Site.ORIGIN}/new-episodes?page=$page"
+        val text = runCatching { get(url, json = true) }.getOrElse { get(Site.ORIGIN + "/"); get(url, json = true) }
+        WitAnimeParser.newEpisodes(text)
+    }
 
     /**
      * The newest episodes with their upload time, from the last episode
@@ -123,6 +152,16 @@ class WitAnimePages(private val userAgent: String) {
     suspend fun search(query: String): List<AnimeCard> = withContext(Dispatchers.IO) {
         val url = "${Site.ORIGIN}/search".toHttpUrl().newBuilder().addQueryParameter("q", query).build().toString()
         WitAnimeParser.search(parse(get(url), url))
+    }
+
+    /**
+     * The site's own suggestions while typing: /search/suggest?q= answers
+     * JSON {results: [{title, alternative_title, poster, url, type}]}.
+     * Tested 17 Dec 2026; it also matches English titles.
+     */
+    suspend fun suggest(query: String): List<AnimeCard> = withContext(Dispatchers.IO) {
+        val url = "${Site.ORIGIN}/search/suggest".toHttpUrl().newBuilder().addQueryParameter("q", query).build().toString()
+        WitAnimeParser.suggestions(get(url, json = true))
     }
 
     /**
@@ -198,10 +237,18 @@ class WitAnimePages(private val userAgent: String) {
                 "${cards.size} titles on page 1"
             },
             check("New episodes") {
-                val last = WitAnimeParser.latestEpisodeSitemap(get("$origin/sitemap.xml")) ?: error("no episode sitemap")
-                val releases = WitAnimeParser.releases(get(last))
-                require(releases.isNotEmpty()) { "episode sitemap is empty" }
-                "${releases.size} recent episodes"
+                // What new-episode alerts read (the episode sitemap until the site blocked it in Dec 2026).
+                val url = "$origin/new-episodes?page=1"
+                val text = runCatching { get(url, json = true) }.getOrElse { get("$origin/"); get(url, json = true) }
+                val list = WitAnimeParser.newEpisodes(text)
+                require(list.episodes.isNotEmpty()) { "the newest-episodes list is empty" }
+                "${list.episodes.size} newest episodes on page 1"
+            },
+            check("Search") {
+                val url = "$origin/search/suggest".toHttpUrl().newBuilder().addQueryParameter("q", "one piece").build().toString()
+                val cards = WitAnimeParser.suggestions(get(url, json = true))
+                require(cards.isNotEmpty()) { "no suggestions for \"one piece\"" }
+                "${cards.size} suggestions for \"one piece\""
             }
         )
     }
@@ -213,10 +260,11 @@ class WitAnimePages(private val userAgent: String) {
 
     private fun parse(html: String, url: String): Document = Jsoup.parse(html, url)
 
-    private fun get(url: String): String {
+    private fun get(url: String, json: Boolean = false): String {
         val request = Request.Builder().url(url)
             .header("User-Agent", userAgent)
-            .header("Accept", "text/html,application/xhtml+xml")
+            .header("Accept", if (json) "application/json" else "text/html,application/xhtml+xml")
+            .header("Referer", Site.ORIGIN + "/")
             .header("Accept-Language", "ar,en;q=0.8")
             .build()
         client.newCall(request).execute().use { response ->

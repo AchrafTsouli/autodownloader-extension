@@ -27,9 +27,9 @@ import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
 /**
- * Finds new episodes of followed anime. Every run reads the site's
- * newest-episodes sitemap (one request for all anime, with exact upload
- * times); each anime's own page is still read every 12 hours as a backstop.
+ * Finds new episodes of followed anime. Every run reads the first two pages
+ * of the site's newest-episodes list (two requests for all anime); each
+ * anime's own page is still read every 12 hours as a backstop.
  */
 class ReleaseCheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
@@ -38,16 +38,31 @@ class ReleaseCheckWorker(context: Context, params: WorkerParameters) : Coroutine
         val settings = library.value.settings
         if (!settings.notifications && !settings.autoDownload && !inputData.getBoolean(KEY_MANUAL, false)) return Result.success()
 
-        val releases = runCatching { app.pages.latestReleases() }.getOrDefault(emptyList())
-        if (releases.isNotEmpty()) library.addReleases(releases.associate { "${it.slug}/${it.number}" to it.at })
-        val fromSitemap = releases.groupBy { it.slug }.mapValues { (_, list) -> list.map { it.number } }
+        // The site's newest episodes, 12 a page; two pages cover far more than 15 minutes of uploads.
+        // (Until Dec 2026 this read the episode sitemap; the site now refuses it with HTTP 403.)
+        val latest = mutableListOf<com.animeorbit.app.site.EpisodeCard>()
+        runCatching {
+            val first = app.pages.newEpisodes(1)
+            latest += first.episodes
+            if (first.hasOlder) latest += app.pages.newEpisodes(2).episodes
+        }
+        // The list has no upload times, so an episode is stamped when a check first sees it: within
+        // 15 minutes of its upload. The first read only sets the baseline, without times.
+        val stamped = library.value.releases
+        if (latest.any { it.ref.key in stamped }) {
+            val now = System.currentTimeMillis()
+            latest.filter { it.ref.key !in stamped }.takeIf { it.isNotEmpty() }?.let { fresh -> library.addReleases(fresh.associate { it.ref.key to now }) }
+        } else if (latest.isNotEmpty()) {
+            library.addReleases(latest.associate { it.ref.key to 0L })
+        }
+        val fromList = latest.groupBy { it.slug }.mapValues { (_, list) -> list.map { it.number } }
 
         val due = library.value.follows.values.filter { !it.isMovie && it.status !in setOf("Completed", "Dropped") }
         val now = System.currentTimeMillis()
         var pageReads = 0
         for (anime in due) {
             val stale = anime.knownEpisodes.isEmpty() || now - anime.lastCheckedAt > 12 * 3_600_000L
-            var episodes = fromSitemap[anime.slug].orEmpty()
+            var episodes = fromList[anime.slug].orEmpty()
             if (stale) {
                 if (pageReads++ > 0) delay(2_500) // be gentle with the site
                 runCatching { app.pages.episodeList(anime.slug) }.getOrNull()?.let { episodes = (episodes + it).distinct() }

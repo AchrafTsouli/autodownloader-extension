@@ -89,8 +89,7 @@ fun DownloadsScreen(app: OrbitApp, navigator: Navigator) {
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Text(uiText("Downloads"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+    Column(Modifier.fillMaxSize()) {
         if (library.downloads.isEmpty() && queued.isEmpty()) {
             EmptyState(Icons.Filled.Download, "No downloads yet",
                 "Open an anime and tap Download. Episodes are saved for watching offline.")

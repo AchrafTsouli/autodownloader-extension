@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -62,9 +61,6 @@ import com.animeorbit.app.site.HomeData
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// The home page is fetched once per app session and kept while switching tabs.
-private var cachedHome: HomeData? = null
-private var cachedSeasonal: List<com.animeorbit.app.site.HomeRow>? = null
 
 /** "منذ 2 س" (2 h ago), "منذ 35 د" (35 min), "منذ 3 ي" (3 days): how long ago an episode was uploaded. */
 fun ago(at: Long?, now: Long = System.currentTimeMillis()): String? {
@@ -79,29 +75,25 @@ fun ago(at: Long?, now: Long = System.currentTimeMillis()): String? {
     }
 }
 
+/**
+ * Home: a daily dashboard of what depends on you. Each block is one row with
+ * "See all" to its sidebar destination; the site's other lists live in Discover.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(app: OrbitApp, navigator: Navigator) {
     val library by rememberLibrary(app) { it }
-    var home by remember { mutableStateOf(cachedHome) }
+    val home = SiteLists.home
     var error by remember { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     var attempt by remember { mutableIntStateOf(0) }
-    var seasonal by remember { mutableStateOf(cachedSeasonal) }
     val snackbar = remember { androidx.compose.material3.SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(attempt) {
-        if (seasonal != null && attempt == 0) return@LaunchedEffect
-        runCatching { app.pages.seasonal() }.onSuccess { seasonal = it; cachedSeasonal = it }
-    }
-
-    LaunchedEffect(attempt) {
-        if (home != null && attempt == 0) return@LaunchedEffect
-        refreshing = true
-        runCatching { app.pages.home() }
-            .onSuccess { home = it; cachedHome = it; error = null }
-            .onFailure { error = it.message }
+        val force = attempt > 0
+        refreshing = force
+        runCatching { SiteLists.loadHome(app, force) }.onSuccess { error = null }.onFailure { error = it.message ?: it.toString() }
         refreshing = false
     }
 
@@ -109,31 +101,18 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
     androidx.compose.material3.SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp).zIndex(1f))
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { scope.launch { attempt++ } }, modifier = Modifier.fillMaxSize()) {
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
-            item {
-                // Search across everything on WitAnime (anime and movies).
-                Row(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
-                    .clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .clickable { navigator.open(Route.Search) }.padding(horizontal = 18.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(app.ui.searchQuery.ifBlank { "Search anime and movies" }, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp).weight(1f), maxLines = 1)
-                    Text(uiText("Anime Orbit"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                }
-            }
 
-            // Continue watching: episodes started but not finished, newest first.
-            val resume = library.progress.values.filter { it.fraction >= 0.02f && it.positionMs < it.durationMs && !library.isWatched(it.ref) }.sortedByDescending { it.updatedAt }.take(15)
+            val resume = resumeList(library, limit = 15)
             if (resume.isNotEmpty()) {
-                item { SectionTitle("Continue watching", trailing = { Text(uiText("swipe ↓ to remove"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }) }
+                item { SectionTitle(uiText("Continue watching"), trailing = { SeeAll { navigator.open(Route.ContinueWatching) } }) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(resume, key = { it.key }) { p ->
                             SwipeDownToDismiss(onDismiss = {
                                 app.library.removeProgress(p.key)
                                 scope.launch {
-                                    val result = snackbar.showSnackbar("Removed ${p.title} from Continue watching", actionLabel = "Undo",
-                                        duration = androidx.compose.material3.SnackbarDuration.Short)
+                                    val result = snackbar.showSnackbar(tr(app, "Removed ${p.title} from Continue watching", "أزيل ${p.title} من متابعة المشاهدة"),
+                                        actionLabel = tr(app, "Undo", "تراجع"), duration = androidx.compose.material3.SnackbarDuration.Short)
                                     if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) app.library.restoreProgress(p)
                                 }
                             }) {
@@ -147,18 +126,13 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
                 }
             }
 
-            // Followed anime with an episode newer than the last one watched.
-            val behind = library.follows.values.filter { f ->
-                val latest = f.knownEpisodes.maxOrNull() ?: return@filter false
-                f.status !in setOf("Completed", "Dropped") && latest !in library.watched[f.slug].orEmpty() &&
-                    (library.watched[f.slug].orEmpty().maxOrNull() ?: 0) < latest
-            }.sortedByDescending { it.lastNewEpisodeAt }
+            val behind = newForYou(library)
             if (behind.isNotEmpty()) {
-                item { SectionTitle("New for you") }
+                item { SectionTitle(uiText("New for you"), trailing = { SeeAll { navigator.open(Route.NewEpisodes) } }) }
                 item {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(behind, key = { it.slug }) { f ->
-                            val next = f.knownEpisodes.firstOrNull { it !in library.watched[f.slug].orEmpty() && it > (library.watched[f.slug].orEmpty().maxOrNull() ?: 0) }
+                            val next = nextEpisode(library, f)
                             // Same as Continue watching: tap plays the next episode, hold opens the anime page.
                             PosterCard(f.title, f.poster, subtitle = next?.let { "الحلقة $it" }, badge = "NEW", width = 130.dp,
                                 onLongClick = { navigator.open(Route.Anime(f.slug, f.isMovie, f.title, f.poster)) }) {
@@ -170,51 +144,22 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
                 }
             }
 
-            val data = home
+
             when {
-                data != null -> {
-                    if (data.featured.isNotEmpty()) item { FeaturedPager(data, navigator) }
-                    seasonal?.forEachIndexed { index, row ->
-                        item(key = "season-$index") { SectionTitle(row.title) }
-                        item(key = "season-row-$index") {
-                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(row.anime, key = { (if (it.isMovie) "m-" else "a-") + it.slug }) { a ->
-                                    PosterCard(a.title, a.poster, badge = if (a.slug in library.follows) "✓" else a.badge?.takeIf { it.length <= 8 }, width = 130.dp) {
-                                        navigator.open(Route.Anime(a.slug, a.isMovie, a.title, a.poster))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    data.rows.forEach { row ->
-                        item(key = "title-${row.title}") {
-                            SectionTitle(row.title, trailing = if (row.anime.any { it.isMovie }) ({
-                                androidx.compose.material3.TextButton(onClick = {
-                                    app.ui.showBrowse(com.animeorbit.app.site.BrowseFilters(movies = true, sort = "Most Viewed"))
-                                    navigator.open(Route.Browse)
-                                }) { Text(uiText("See all")) }
-                            }) else null)
-                        }
-                        item(key = "row-${row.title}") {
-                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(row.episodes, key = { it.ref.key }) { e ->
-                                    val watched = library.isWatched(e.ref)
-                                    PosterCard(e.title, e.poster, subtitle = "الحلقة ${e.number}" + (ago(library.releases[e.ref.key])?.let { " · $it" } ?: "") + if (watched) " ✓" else "",
-                                        progress = library.progressOf(e.ref)?.fraction, width = 130.dp,
-                                        onLongClick = { navigator.open(Route.Anime(e.slug, false, e.title, e.poster)) }) {
-                                        navigator.open(Route.Player(e.ref, e.title, e.poster))
-                                    }
-                                }
-                                items(row.anime, key = { (if (it.isMovie) "m-" else "a-") + it.slug }) { a ->
-                                    PosterCard(a.title, a.poster, badge = a.badge?.takeIf { it.length <= 8 }, width = 130.dp) {
-                                        navigator.open(Route.Anime(a.slug, a.isMovie, a.title, a.poster))
-                                    }
-                                }
+                home != null -> {
+                    val latest = home.rows.firstOrNull { SiteLists.kind(it) == SiteLists.Kind.LATEST && it.episodes.isNotEmpty() }
+                    if (latest != null) {
+                        item { SectionTitle(latest.title, trailing = { SeeAll { navigator.open(Route.LatestEpisodes) } }) }
+                        // Three posters a row; "See all" pages through everything the site lists.
+                        items(latest.episodes.take(12).chunked(3), key = { row -> "latest-" + row.first().ref.key }) { row ->
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                row.forEach { e -> Box(Modifier.weight(1f)) { EpisodePoster(e, library, navigator) } }
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
                     }
                 }
-                error == null -> items(3) { Column { SectionTitle(" "); PosterRowPlaceholder() } }
+                error == null -> items(2) { Column { SectionTitle(" "); PosterRowPlaceholder() } }
                 else -> item {
                     Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(uiText("Could not reach WitAnime"), style = MaterialTheme.typography.titleMedium)
@@ -229,7 +174,11 @@ fun HomeScreen(app: OrbitApp, navigator: Navigator) {
 }
 
 @Composable
-private fun FeaturedPager(data: HomeData, navigator: Navigator) {
+private fun SeeAll(label: String = uiText("See all"), onClick: () -> Unit) =
+    androidx.compose.material3.TextButton(onClick = onClick) { Text(label) }
+
+@Composable
+fun FeaturedPager(data: HomeData, navigator: Navigator) {
     val pager = rememberPagerState { data.featured.size }
     val covered by LocalCovered.current
     LaunchedEffect(pager, covered) {

@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anime Orbit sidebar navigation</title>
+<meta name="claude:search" content="A navigation architecture for the Anime Orbit Android app that replaces the bottom tabs with a collapsible sidebar. It shows a phone mock-up of the sidebar and the slimmer Home screen, a diagram of how every screen connects, where each existing piece of information moves, tap counts before and after, and the behaviour rules. Also known as a navigation drawer, information architecture or sitemap.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;800&family=Material+Symbols+Outlined:opsz,wght,FILL@20..24,400,0..1&display=block" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#13111b;--band:#1b1826;--card:#242031;--line:#3a3550;--ink:#ece9f6;--mute:#a9a3bd;--acc:#c3b2ff;--hot:#ff5d7a;--ok:#5fd4a8}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,64px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.band.alt{background:var(--band)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;font-weight:800;margin:0 0 14px}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;font-weight:800;margin:0 0 10px}
+h3{font-size:18px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.lead{font-size:18px;color:var(--mute)}
+.mute{color:var(--mute)}
+.ms{font-family:'Material Symbols Outlined';font-weight:normal;font-style:normal;font-size:20px;line-height:1;letter-spacing:normal;text-transform:none;display:inline-block;width:1em;overflow:hidden;flex:none;white-space:nowrap;direction:ltr;-webkit-font-feature-settings:'liga';font-feature-settings:'liga'}
+nav.scroll{display:flex;gap:8px;flex-wrap:nowrap;padding-bottom:4px;margin-top:22px}
+nav.scroll a{flex:none;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:14px}
+nav.scroll a:hover,nav.scroll a:focus-visible{border-color:var(--acc);outline:none}
+.scroll{overflow-x:auto}
+
+/* hero */
+.hero{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:clamp(20px,4vw,56px);align-items:center}
+.phones{display:flex;gap:18px;flex-wrap:wrap;justify-content:center}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:22px 0 0}
+.facts div{background:var(--card);border-radius:14px;padding:14px}
+.facts b{display:block;font-size:30px;line-height:1.1;color:var(--acc)}
+.facts span{font-size:14px;color:var(--mute)}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}}
+
+/* phone mock-ups */
+.phone{width:280px;height:580px;border-radius:34px;background:#0b0a10;padding:10px;box-shadow:0 30px 60px -20px #000,inset 0 0 0 2px #2e2a3d;position:relative;flex:none}
+.scr{position:relative;height:100%;border-radius:26px;overflow:hidden;background:#15131d;font-size:12px}
+.sb{height:22px;display:flex;justify-content:space-between;padding:4px 16px 0;color:#cfc9e0;font-size:10px}
+.top{display:flex;align-items:center;gap:10px;padding:8px 12px;color:var(--ink)}
+.top .t{flex:1;font-weight:700;font-size:14px}
+.dot{position:relative}
+.dot::after{content:"";position:absolute;top:-1px;right:-2px;width:7px;height:7px;border-radius:50%;background:var(--hot)}
+.sec{padding:6px 12px 0;display:flex;justify-content:space-between;align-items:baseline}
+.sec b{font-size:12.5px}.sec a{font-size:11px;color:var(--acc)}
+.row{display:flex;gap:8px;padding:6px 12px 4px;overflow:hidden}
+.pst{flex:none;width:62px;height:88px;border-radius:9px;position:relative;overflow:hidden}
+.pst i{position:absolute;left:0;bottom:0;height:3px;background:var(--acc)}
+.pst em{position:absolute;top:4px;left:4px;font-style:normal;font-size:8px;background:#fff;color:#111;border-radius:4px;padding:0 3px;font-weight:700}
+.cap{display:flex;gap:8px;padding:0 12px;color:var(--mute);font-size:10px}.cap span{width:62px;flex:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.today{margin:4px 12px;background:#211e2c;border-radius:10px;padding:2px 10px}
+.today div{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid #2d293b;font-size:11px}
+.today div:last-child{border:0}.today s{text-decoration:none;color:var(--ok)}
+.scrim{position:absolute;inset:0;background:#000a}
+.drawer{position:absolute;top:0;bottom:0;left:0;width:82%;background:#1d1a28;border-radius:0 22px 22px 0;padding:26px 10px 10px;display:flex;flex-direction:column;gap:2px;overflow:hidden}
+.dh{display:flex;align-items:center;gap:8px;padding:0 6px 8px;font-weight:800;font-size:14px}
+.logo{width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#e3d9ff,#8f74ff 60%,#3a2c80);box-shadow:0 0 0 2px #2c2640}
+.srch{display:flex;align-items:center;gap:6px;background:#2a2638;border-radius:999px;padding:6px 10px;color:var(--mute);margin:0 4px 6px;font-size:11px}
+.chips{display:flex;gap:5px;flex-wrap:wrap;margin:0 4px 6px}
+.chips span{font-size:9.5px;border-radius:999px;padding:2px 7px;background:#2a2638;color:#d9d3ec}
+.chips .c1{background:#16352b;color:#9ff0cf}.chips .c2{background:#382037;color:#ffb3c6}
+.grp{font-size:9.5px;color:var(--mute);padding:6px 8px 2px;display:flex;justify-content:space-between}
+.it{display:flex;align-items:center;gap:9px;padding:5px 8px;border-radius:999px;font-size:11.5px;color:#e2ddf0}
+.it .ms{font-size:16px;color:#bdb4d6}
+.it .n{margin-left:auto;font-size:10px;color:var(--mute)}
+.it .b{margin-left:auto;font-size:9.5px;background:var(--hot);color:#fff;border-radius:999px;padding:0 6px;font-weight:700}
+.it.on{background:#3b3260;color:#fff}.it.on .ms{color:var(--acc)}
+.sub{padding-left:33px;font-size:10.5px;color:#cbc4de;display:flex;flex-wrap:wrap;gap:2px 10px;padding-bottom:3px}
+.sub span b{color:var(--mute);font-weight:500}
+.lbl{text-align:center;font-size:13px;color:var(--mute);margin-top:10px}
+
+/* diagram */
+figure{margin:18px 0 0}
+.dg{overflow-x:auto;background:var(--band);border-radius:18px;padding:12px}
+.dg svg{display:block;width:100%;min-width:900px;height:auto;color:var(--ink)}
+figcaption{font-size:14px;color:var(--mute);margin-top:10px;max-width:90ch}
+
+/* table */
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:start;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:600}
+td:first-child{font-weight:600}
+tr.grp td{background:var(--card);color:var(--acc);font-weight:700;font-size:13px;border:0}
+td.new{color:var(--acc)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-weight:500}.stack td:empty{display:none}.stack tr.grp{padding:8px}.stack tr.grp td{padding:0}.stack tr.grp td::before{content:none}}
+
+/* taps */
+.taps{display:grid;gap:10px;margin-top:14px}
+.tap{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:center}
+.tap .k{font-size:15px}
+.bar{height:26px;border-radius:7px;display:flex;align-items:center;padding:0 9px;font-size:13px;font-weight:600;white-space:nowrap}
+.bar.a{background:#3a3550;color:#ddd8ec}.bar.b{background:var(--acc);color:#1a1530}
+.bar.w{background:repeating-linear-gradient(90deg,#3a3550 0 10px,#4a4466 10px 12px);color:#fff}
+.taph{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr) minmax(0,1fr);gap:12px;font-size:13px;color:var(--mute)}
+@media(max-width:640px){.tap,.taph{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.tap .k,.taph .k{grid-column:1/-1}}
+
+/* rules */
+.rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:14px;margin-top:14px}
+.rule{background:var(--card);border-radius:16px;padding:16px 18px}
+.rule .ms{color:var(--acc);font-size:24px;margin-bottom:6px}
+.rule p{font-size:15px;margin:0;color:#d8d3e6}
+ul.plain{margin:6px 0 0;padding-left:20px}ul.plain li{margin:4px 0}
+code{font-size:14px;background:#2a2638;padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+@media(prefers-reduced-motion:no-preference){nav.scroll a{transition:border-color .15s}}
+</style>
+</head>
+<body>
+
+<section class="band">
+<div class="wrap hero">
+  <div>
+    <h1>Anime Orbit: a sidebar replaces the five tabs, and Home fits on about one screen</h1>
+    <p class="lead">Today Home stacks up to 11 blocks: two of your own, a hero carousel, then every list the site publishes. The new design keeps the four things you act on daily on Home. Everything else moves into a sidebar, one tap away from every screen.</p>
+    <div class="facts">
+      <div><b>11 → 4</b><span>blocks on Home</span></div>
+      <div><b>5 → 1</b><span>bottom tabs replaced by one ☰ button</span></div>
+      <div><b>0</b><span>features or lists removed: each has a place below</span></div>
+    </div>
+    <nav class="scroll" aria-label="Sections">
+      <a href="#map">Architecture</a><a href="#moves">Where everything goes</a><a href="#home">New Home</a><a href="#taps">Taps</a><a href="#rules">Behaviour</a><a href="#build">Build notes</a>
+    </nav>
+  </div>
+  <div class="phones" aria-label="Phone mock-ups">
+    <div>
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>15:04</span><span>95%</span></div>
+        <div class="top"><span class="ms dot">menu</span><span class="t">Home</span><span class="ms">search</span></div>
+        <div class="scrim"></div>
+        <div class="drawer">
+          <div class="dh"><span class="logo"></span>Anime Orbit</div>
+          <div class="srch"><span class="ms" style="font-size:15px">search</span>Search anime and movies</div>
+          <div class="chips"><span class="c1">Casting · Living room TV</span><span class="c2">2 downloading</span></div>
+          <div class="grp">Watch</div>
+          <div class="it on"><span class="ms">home</span>Home</div>
+          <div class="it"><span class="ms">fiber_new</span>New episodes<span class="b">3</span></div>
+          <div class="it"><span class="ms">play_circle</span>Continue watching<span class="n">5</span></div>
+          <div class="grp">Discover</div>
+          <div class="it"><span class="ms">schedule</span>Latest episodes</div>
+          <div class="it"><span class="ms">local_fire_department</span>This season</div>
+          <div class="it"><span class="ms">trending_up</span>Most viewed</div>
+          <div class="it"><span class="ms">movie</span>Movies</div>
+          <div class="it"><span class="ms">tune</span>Browse &amp; filters</div>
+          <div class="it"><span class="ms">calendar_month</span>Schedule</div>
+          <div class="grp">My library <span class="ms" style="font-size:14px">expand_less</span></div>
+          <div class="sub"><span>Watching <b>12</b></span><span>Planning <b>8</b></span><span>Rewatching <b>1</b></span><span>On hold <b>2</b></span><span>Completed <b>40</b></span><span>Dropped <b>3</b></span><span>Favorites</span><span>History</span></div>
+          <div class="it"><span class="ms">download</span>Downloads<span class="n">2 running</span></div>
+          <div class="it"><span class="ms">settings</span>Settings<span class="b">update</span></div>
+        </div>
+      </div></div>
+      <div class="lbl">The sidebar, open over Home</div>
+    </div>
+  </div>
+</div>
+<p class="wrap mute" style="font-size:13px;margin-top:14px">Counts, TV name and download numbers in the mock-ups are examples.</p>
+</section>
+
+<section class="band alt" id="map">
+<div class="wrap">
+  <h2>Three layers: the app bar, the sidebar's destinations, and the screens that open on top</h2>
+  <p>Every main screen shares one top bar. ☰ (or a swipe from the screen edge) opens the sidebar. Picking an item swaps the main screen and closes the sidebar. The anime page, the player and search open on top of whatever screen you are on, with ← to go back, exactly as they do today.</p>
+  <figure>
+    <div class="dg">
+    <svg viewBox="0 0 1180 720" role="img" aria-label="Navigation architecture: the top bar opens the sidebar; sidebar groups open destination screens; destinations open the anime page and the player, which opens the cast screen.">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker>
+        <marker id="ac" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c3b2ff"/></marker>
+      </defs>
+      <g font-family="Figtree, sans-serif" font-size="12.5" fill="currentColor">
+        <!-- column titles -->
+        <g font-size="13" font-weight="700" fill="#a9a3bd">
+          <text x="20" y="22">1 · Every main screen</text>
+          <text x="262" y="22">2 · Sidebar (☰ or edge swipe)</text>
+          <text x="560" y="22">3 · Main screen it opens</text>
+          <text x="900" y="22">4 · On top of any screen (← back)</text>
+        </g>
+
+        <!-- column 1 -->
+        <rect x="20" y="40" width="200" height="140" rx="12" fill="#242031" stroke="#3a3550"/>
+        <text x="34" y="64" font-weight="700">Top app bar</text>
+        <text x="34" y="88">☰  opens the sidebar</text>
+        <text x="34" y="108">Screen title</text>
+        <text x="34" y="128">Search icon</text>
+        <text x="34" y="148">Cast icon while casting</text>
+        <text x="34" y="168" fill="#a9a3bd">red dot on ☰ = news</text>
+
+        <rect x="20" y="210" width="200" height="120" rx="12" fill="none" stroke="#3a3550" stroke-dasharray="5 4"/>
+        <text x="34" y="234" font-weight="700">Wide screen / landscape</text>
+        <text x="34" y="256">Rail of icons on the side,</text>
+        <text x="34" y="274">expands to the full sidebar</text>
+        <text x="34" y="292">with one tap (collapse</text>
+        <text x="34" y="310">state is remembered)</text>
+
+        <rect x="20" y="360" width="200" height="200" rx="12" fill="none" stroke="#3a3550" stroke-dasharray="5 4"/>
+        <text x="34" y="384" font-weight="700">From outside the app</text>
+        <text x="34" y="408">New-episode notification</text>
+        <text x="46" y="426" fill="#a9a3bd">→ anime page</text>
+        <text x="34" y="450">Home-screen widget</text>
+        <text x="46" y="468" fill="#a9a3bd">→ player or anime page</text>
+        <text x="34" y="492">Update notice</text>
+        <text x="46" y="510" fill="#a9a3bd">→ Settings › Updates</text>
+        <text x="34" y="538" fill="#a9a3bd">unchanged by this design</text>
+
+        <line x1="220" y1="90" x2="258" y2="90" stroke="currentColor" stroke-width="1.6" marker-end="url(#ar)"/>
+        <line x1="220" y1="270" x2="258" y2="270" stroke="currentColor" stroke-width="1.2" stroke-dasharray="4 4" marker-end="url(#ar)"/>
+
+        <!-- column 2: sidebar -->
+        <rect x="262" y="40" width="250" height="660" rx="16" fill="#1d1a28" stroke="#c3b2ff" stroke-width="1.6"/>
+        <rect x="276" y="54" width="222" height="70" rx="10" fill="#242031"/>
+        <text x="288" y="76" font-weight="700">Header</text>
+        <text x="288" y="96">Search field</text>
+        <text x="288" y="114">Status: casting · downloads</text>
+
+        <rect x="276" y="136" width="222" height="104" rx="10" fill="#242031"/>
+        <text x="288" y="158" font-weight="700" fill="#c3b2ff">Watch</text>
+        <text x="288" y="180">Home</text>
+        <text x="288" y="200">New episodes  (badge)</text>
+        <text x="288" y="220">Continue watching</text>
+
+        <rect x="276" y="252" width="222" height="164" rx="10" fill="#242031"/>
+        <text x="288" y="274" font-weight="700" fill="#c3b2ff">Discover</text>
+        <text x="288" y="296">Latest episodes</text>
+        <text x="288" y="316">This season</text>
+        <text x="288" y="336">Most viewed</text>
+        <text x="288" y="356">Movies</text>
+        <text x="288" y="376">Browse &amp; filters</text>
+        <text x="288" y="396">Schedule</text>
+
+        <rect x="276" y="428" width="222" height="120" rx="10" fill="#242031"/>
+        <text x="288" y="450" font-weight="700" fill="#c3b2ff">My library  (folds)</text>
+        <text x="288" y="472">Watching · Planning</text>
+        <text x="288" y="492">Rewatching · On hold</text>
+        <text x="288" y="512">Completed · Dropped</text>
+        <text x="288" y="532">Favorites · History</text>
+
+        <rect x="276" y="560" width="222" height="48" rx="10" fill="#242031"/>
+        <text x="288" y="582" font-weight="700" fill="#c3b2ff">Offline</text>
+        <text x="288" y="600">Downloads  (running count)</text>
+
+        <rect x="276" y="620" width="222" height="66" rx="10" fill="#242031"/>
+        <text x="288" y="642" font-weight="700" fill="#c3b2ff">Settings  (folds)</text>
+        <text x="288" y="662">8 sections · language</text>
+        <text x="288" y="680">version · update badge</text>
+
+        <!-- column 3: destinations -->
+        <g>
+          <rect x="560" y="136" width="290" height="104" rx="10" fill="#242031" stroke="#3a3550"/>
+          <text x="574" y="158" font-weight="700">Home: 4 blocks</text>
+          <text x="574" y="180">New episodes grid (all of them)</text>
+          <text x="574" y="200">Continue watching grid</text>
+          <text x="574" y="220" fill="#a9a3bd">swipe ↓ to remove, Undo</text>
+
+          <rect x="560" y="252" width="290" height="164" rx="10" fill="#242031" stroke="#3a3550"/>
+          <text x="574" y="274" font-weight="700">Poster grids from the site</text>
+          <text x="574" y="296">Latest episodes, with upload time</text>
+          <text x="574" y="316">This season: spotlight + 3 lists</text>
+          <text x="574" y="336">Most viewed: anime | movies</text>
+          <text x="574" y="356">Movies: latest + browse movies</text>
+          <text x="574" y="376">Browse: filter pills, endless grid</text>
+          <text x="574" y="396">Schedule: day tabs Mon–Sun</text>
+
+          <rect x="560" y="428" width="290" height="120" rx="10" fill="#242031" stroke="#3a3550"/>
+          <text x="574" y="450" font-weight="700">Library list</text>
+          <text x="574" y="472">Opens filtered to the status picked</text>
+          <text x="574" y="492">Sort · tag search · progress line</text>
+          <text x="574" y="512">Favorites = same list, starred only</text>
+          <text x="574" y="532">History: full screen (was a dialog)</text>
+
+          <rect x="560" y="560" width="290" height="48" rx="10" fill="#242031" stroke="#3a3550"/>
+          <text x="574" y="582" font-weight="700">Downloads</text>
+          <text x="574" y="600">Running · Saved · Failed</text>
+
+          <rect x="560" y="620" width="290" height="66" rx="10" fill="#242031" stroke="#3a3550"/>
+          <text x="574" y="642" font-weight="700">Settings page</text>
+          <text x="574" y="662">Opens scrolled to the section</text>
+          <text x="574" y="680">picked in the sidebar</text>
+        </g>
+        <g stroke="currentColor" stroke-width="1.6">
+          <line x1="498" y1="188" x2="556" y2="188" marker-end="url(#ar)"/>
+          <line x1="498" y1="334" x2="556" y2="334" marker-end="url(#ar)"/>
+          <line x1="498" y1="488" x2="556" y2="488" marker-end="url(#ar)"/>
+          <line x1="498" y1="584" x2="556" y2="584" marker-end="url(#ar)"/>
+          <line x1="498" y1="653" x2="556" y2="653" marker-end="url(#ar)"/>
+        </g>
+        <text x="527" y="180" text-anchor="middle" font-size="11" fill="#a9a3bd">opens</text>
+
+        <!-- column 4: overlays -->
+        <rect x="900" y="40" width="260" height="70" rx="10" fill="#242031" stroke="#3a3550"/>
+        <text x="914" y="62" font-weight="700">Search</text>
+        <text x="914" y="82">Anime and movies, results grid</text>
+        <text x="914" y="100" fill="#a9a3bd">last query kept</text>
+
+        <rect x="900" y="160" width="260" height="150" rx="10" fill="#242031" stroke="#3a3550"/>
+        <text x="914" y="182" font-weight="700">Anime page</text>
+        <text x="914" y="204">Play / Resume · Follow (status,</text>
+        <text x="914" y="222">rating, notes, alerts, favorite)</text>
+        <text x="914" y="242">Download unwatched · Trailer</text>
+        <text x="914" y="262">Episodes · Seasons &amp; related</text>
+        <text x="914" y="282">You may also like · details</text>
+
+        <rect x="900" y="360" width="260" height="150" rx="10" fill="#242031" stroke="#c3b2ff" stroke-width="1.6"/>
+        <text x="914" y="382" font-weight="700">Player (full screen, no sidebar)</text>
+        <text x="914" y="404">Servers · Episodes · Playback</text>
+        <text x="914" y="424">options · Sleep timer · Lock</text>
+        <text x="914" y="444">Skip intro · Next episode</text>
+        <text x="914" y="464">Picture-in-picture</text>
+        <text x="914" y="490" fill="#a9a3bd">unchanged</text>
+
+        <rect x="900" y="560" width="260" height="48" rx="10" fill="#242031" stroke="#3a3550"/>
+        <text x="914" y="582" font-weight="700">Cast screen</text>
+        <text x="914" y="600">TV controls · Skip intro</text>
+
+        <rect x="900" y="630" width="260" height="56" rx="10" fill="#242031" stroke="#3a3550"/>
+        <text x="914" y="652" font-weight="700">Offline player</text>
+        <text x="914" y="672">Saved episodes, no network</text>
+
+        <!-- column 3 -> 4 arrows -->
+        <g stroke="currentColor" stroke-width="1.4" fill="none">
+          <path d="M498 89 H530 V48 H880 V60 H896" marker-end="url(#ar)"/>
+          <path d="M850 172 H896" marker-end="url(#ar)"/>
+          <path d="M850 228 H872 V420 H896" marker-end="url(#ar)"/>
+          <path d="M1030 310 V356" marker-end="url(#ar)"/>
+          <path d="M1030 510 V556" marker-end="url(#ar)"/>
+          <path d="M850 584 H878 V658 H896" marker-end="url(#ar)"/>
+          <path d="M1150 110 V156" marker-end="url(#ar)"/>
+        </g>
+        <g font-size="11" fill="#a9a3bd">
+          <text x="705" y="40" text-anchor="middle">type in the header</text>
+          <text x="874" y="152" text-anchor="middle">tap a poster</text>
+          <text x="874" y="134" text-anchor="middle">(any grid)</text>
+          <text x="866" y="320" text-anchor="end" transform="rotate(-90 866 320)">tap an episode</text>
+          <text x="1040" y="338">Play</text>
+          <text x="1040" y="538">Cast to TV</text>
+          <text x="876" y="622" text-anchor="end">play saved</text>
+          <text x="1144" y="140" text-anchor="end">pick result</text>
+        </g>
+      </g>
+    </svg>
+    </div>
+    <figcaption>Arrows show what a tap opens. Column 3 swaps in place (the sidebar closes after a pick); column 4 stacks on top and ← returns to the screen underneath. Holding a poster on Home still opens the anime page instead of playing.</figcaption>
+  </figure>
+</div>
+</section>
+
+<section class="band" id="moves">
+<div class="wrap">
+  <h2>Every block, list and setting has a new address</h2>
+  <p>Read across: what it is, where it lives today, and where it goes. Nothing is dropped; three things that are hard to find today (Settings, Watch history, Favorites) get their own sidebar entries.</p>
+  <div class="scroll">
+  <table class="stack" id="movetable">
+    <thead><tr><th>What</th><th>Today</th><th>New place</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </div>
+</div>
+</section>
+
+<section class="band alt" id="home">
+<div class="wrap hero">
+  <div>
+    <h2>Home becomes a daily dashboard: what to resume, what is new, what airs today</h2>
+    <p>Only things that depend on you stay on Home. Each block shows one row and a "See all" link to its sidebar destination, so Home stops growing as the site adds lists.</p>
+    <ul class="plain">
+      <li><b>Search bar</b> at the top, as today.</li>
+      <li><b>Continue watching</b>: one row, swipe ↓ to remove, Undo.</li>
+      <li><b>New for you</b>: one row, NEW badge. See all opens <i>New episodes</i>.</li>
+      <li><b>Airs today</b> (new): today's schedule, your followed anime first, with the release time. See all opens <i>Schedule</i> on today.</li>
+      <li><b>Latest episodes</b>: one row, upload time, ✓ if watched. See all opens <i>Latest episodes</i>.</li>
+    </ul>
+    <p class="mute" style="margin-top:12px">The hero carousel, seasonal lists and most-viewed lists move to Discover. Pull to refresh and the offline "Could not reach WitAnime · Retry" state stay.</p>
+  </div>
+  <div class="phones">
+    <div>
+      <div class="phone"><div class="scr">
+        <div class="sb"><span>15:04</span><span>95%</span></div>
+        <div class="top"><span class="ms dot">menu</span><span class="t">Home</span><span class="ms">search</span></div>
+        <div class="srch" style="margin:2px 12px 4px"><span class="ms" style="font-size:15px">search</span>Search anime and movies</div>
+        <div class="sec"><b>Continue watching</b><a>See all</a></div>
+        <div class="row" id="r1"></div>
+        <div class="sec"><b>New for you</b><a>See all</a></div>
+        <div class="row" id="r2"></div>
+        <div class="sec"><b>Airs today</b><a>Schedule</a></div>
+        <div class="today"><div><span>Youjo Senki · E3</span><s>Followed · 17:30</s></div><div><span>Black Clover 2nd Season · E3</span><s>Followed · 19:00</s></div><div><span>Kusuriya no Hitorigoto · E10</span><span class="mute">21:00</span></div></div>
+        <div class="sec"><b>Latest episodes</b><a>See all</a></div>
+        <div class="row" id="r3"></div>
+      </div></div>
+      <div class="lbl">New Home, about one screen</div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="band" id="taps">
+<div class="wrap">
+  <h2>Most tasks keep the same tap count; two cost one more tap</h2>
+  <p>Counted from Home, sidebar closed. Hatched bars include scrolling past other Home rows. Downloads and Schedule lose their one-tap tab; the sidebar's status line and Home's "Airs today" block cover the common reasons to open them.</p>
+  <div class="taph"><span class="k">Task</span><span>Today (tabs)</span><span>Sidebar</span></div>
+  <div class="taps" id="tapl"></div>
+</div>
+</section>
+
+<section class="band alt" id="rules">
+<div class="wrap">
+  <h2>Behaviour rules</h2>
+  <div class="rules" id="rulel"></div>
+</div>
+</section>
+
+<section class="band" id="build">
+<div class="wrap">
+  <h2>Build notes for the Compose code</h2>
+  <ul class="plain">
+    <li><code>Nav.kt</code>: replace <code>TABS</code> and the swipe pager with a list of sidebar destinations. Add <code>Route.NewEpisodes</code>, <code>Route.ContinueWatching</code>, <code>Route.Discover(section)</code>, <code>Route.Library(status)</code>, <code>Route.History</code> and <code>Route.Settings(section)</code>. The overlay stack (anime page, player, search) stays as it is.</li>
+    <li><code>MainActivity.kt</code>: wrap the main screen in <code>ModalNavigationDrawer</code> on phones in portrait, and use <code>NavigationRail</code> that expands to <code>PermanentNavigationDrawer</code> when the window is 600 dp or wider. Disable drawer gestures while the player or an overlay is showing.</li>
+    <li><code>HomeScreen.kt</code>: keep the search bar, Continue watching, New for you and Latest episodes; add Airs today from the schedule cache; move the featured pager and the seasonal and site rows into one reusable poster-grid screen for Discover.</li>
+    <li><code>BrowseScreens.kt</code>: Library takes its status from the route instead of its chip row. The history dialog becomes a screen. The settings gear on Library goes away.</li>
+    <li><code>SettingsScreen.kt</code>: give each of the 8 sections an anchor so the sidebar can open the page at that section.</li>
+    <li>Arabic: the sidebar comes from the right and arrows mirror. Every new label goes through <code>tr()</code>.</li>
+  </ul>
+</div>
+</section>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const moves=[
+ ['Home today'],
+ ['Search bar','Top of Home','Home (top) + sidebar header + search icon in every top bar'],
+ ['Continue watching','Home, row 1','Home (one row) + Watch › Continue watching (full grid)'],
+ ['New for you','Home, row 2','Home (one row) + Watch › New episodes (full grid, badge count)'],
+ ['Featured carousel (site hero)','Home, row 3','Discover › This season, as the spotlight at the top'],
+ ['This season (e.g. Autumn 2026)','Home, seasonal row','Discover › This season'],
+ ['Last season, most viewed','Home, seasonal row','Discover › This season, second list'],
+ ['Season’s most popular','Home, site row','Discover › This season, third list'],
+ ['Latest episodes','Home, site row','Home (one row) + Discover › Latest episodes'],
+ ['Latest movies','Home, site row','Discover › Movies, first list'],
+ ['Most viewed anime','Home, site row','Discover › Most viewed, Anime tab'],
+ ['Most viewed movies (+ See all)','Home, site row','Discover › Most viewed, Movies tab'],
+ ['Most viewed (site sidebar list)','Home, site row','Discover › Most viewed, Anime tab, merged'],
+ ['Airs today','Not on Home','New Home block, from the schedule','new'],
+ ['Other tabs'],
+ ['Browse with filter pills','Tab 2','Discover › Browse & filters (filters remembered)'],
+ ['Movies list with filters','Browse tab, movies switch','Discover › Movies, under its latest list'],
+ ['Schedule, Mon–Sun','Tab 3','Discover › Schedule (opens on today)'],
+ ['Library, 6 statuses + All','Tab 4, chip row','My library: one sidebar entry per status, with counts'],
+ ['Favorites','Library, filter chip','My library › Favorites'],
+ ['Watch history (last 300)','Library, button → dialog','My library › History, a full screen'],
+ ['Downloads','Tab 5','Offline › Downloads, running count in the sidebar header'],
+ ['Settings and its 8 sections','Gear icon on the Library tab','Sidebar footer: Settings folds open to Appearance, Playback, Downloads, New-episode alerts, Site, Backup, Updates, About'],
+ ['Language EN / ع','Settings › Appearance','Same, plus a quick switch in the sidebar footer'],
+ ['Update available','Notice when the app opens','Same, plus a badge on Settings and a dot on ☰'],
+ ['Screens on top'],
+ ['Anime page','Over any tab','Unchanged, over any destination'],
+ ['Player with all its sheets','Full screen','Unchanged; the sidebar is not available there'],
+ ['Cast screen','From the player','Unchanged; while casting, a cast icon shows in every top bar'],
+ ['Offline player','From Downloads','Unchanged'],
+ ['Widget and notifications','Outside the app','Unchanged; they open the anime page or the player']
+];
+document.querySelector('#movetable tbody').innerHTML=moves.map(r=>r.length===1
+ ?`<tr class="grp"><td colspan="3">${esc(r[0])}</td></tr>`
+ :`<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td${r[3]?' class="new"':''}>${esc(r[2])}</td></tr>`).join('');
+
+const cols=[['#ff8a5b','#7a2f61'],['#5bc8ff','#283a8a'],['#ffd65b','#8a4a28'],['#9bff8f','#1f6a5a'],['#ff5b8a','#3d2a7a'],['#c3b2ff','#3a2c80']];
+const row=(n,o,badge,prog)=>Array.from({length:n},(_,i)=>{const c=cols[(i+o)%cols.length];return `<div class="pst" style="background:linear-gradient(160deg,${c[0]},${c[1]})">${badge?'<em>'+badge+'</em>':''}${prog?`<i style="width:${[62,30,85,45][i%4]}%"></i>`:''}</div>`}).join('');
+document.getElementById('r1').innerHTML=row(4,0,'',true);
+document.getElementById('r2').innerHTML=row(4,2,'NEW',false);
+document.getElementById('r3').innerHTML=row(4,4,'',false);
+
+const taps=[
+ ['Resume an episode',1,1],
+ ['Play a new episode of a followed anime',1,1],
+ ['See what airs today',1,1,'Schedule tab → Home block'],
+ ['Most viewed movies',1,2,'Home + scroll past ~9 rows',true],
+ ['Open Settings',2,2,'Library tab + gear'],
+ ['Watch history',2,2,'Library tab + button'],
+ ['Library › Dropped',2,2,'Library tab + chip'],
+ ['Browse with filters',1,2],
+ ['Schedule for another day',2,3],
+ ['Downloads',1,2]
+];
+document.getElementById('tapl').innerHTML=taps.map(([k,a,b,note,w])=>`<div class="tap"><span class="k">${esc(k)}</span><div class="bar ${w?'w':'a'}" style="width:${a*30+10}%">${a} tap${a>1?'s':''}${note?' · '+esc(note):''}</div><div class="bar b" style="width:${b*30+10}%">${b} tap${b>1?'s':''}</div></div>`).join('');
+
+const rules=[
+ ['menu_open','Opening and closing','☰ or a swipe in from the screen edge opens it. Picking an item, tapping outside it or Back closes it.'],
+ ['undo','Back button','Closes the sidebar first, then a screen on top, then returns to Home, then leaves the app. Same order as today, with Home in place of the first tab.'],
+ ['unfold_less','Collapse and show','On a phone the sidebar slides over the screen and hides again. In landscape or on a wide screen it stays as a rail of icons that expands to full labels; the app remembers which you chose. My library and Settings fold open or shut, and stay the way you left them.'],
+ ['notifications','Badges, not hunting','New episodes shows how many; Downloads shows how many are running; Settings shows "update". Any of these puts a red dot on ☰, so you know to look without opening it.'],
+ ['smart_display','Player stays clean','No sidebar or edge swipe in the player, so seek and volume swipes never open it by mistake. Casting adds a cast icon to every top bar that returns to the cast screen.'],
+ ['format_textdirection_r_to_l','Arabic','The sidebar opens from the right, arrows mirror, and every label has its Arabic version like the rest of the app.'],
+ ['restart_alt','Start and memory','The app always opens on Home. Each destination keeps its scroll position, filters and loaded pages while you move around, as tabs do today.'],
+ ['wifi_off','Offline','Destinations that need the site show the existing "Could not reach WitAnime · Retry" state. Library, History and Downloads keep working with no network.']
+];
+document.getElementById('rulel').innerHTML=rules.map(([i,t,p])=>`<div class="rule"><span class="ms">${i}</span><h3>${esc(t)}</h3><p>${esc(p)}</p></div>`).join('');
+}
+</script>
+</body>
+</html>

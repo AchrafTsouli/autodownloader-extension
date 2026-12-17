@@ -90,9 +90,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-/** The week as last loaded, and when; reloaded after six hours or from the refresh button. */
-private var cachedSchedule: Pair<Long, List<List<AnimeCard>>>? = null
-private const val SCHEDULE_MAX_AGE_MS = 6 * 60 * 60 * 1000L
+private var scheduleRefreshDone = 0
 private val DAY_NAMES = listOf("الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت")
 
 // ---------------------------------------------------------------- Schedule
@@ -103,15 +101,14 @@ fun ScheduleScreen(app: OrbitApp, navigator: Navigator) {
     val today = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1
     // Today first, then the rest of the week in order.
     val order = remember(today) { (0..6).map { (today + it) % 7 } }
-    var refreshes by remember { mutableStateOf(0) }
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)) {
-            Text(uiText("Schedule"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            IconButton(onClick = { cachedSchedule = null; refreshes++ }) { Icon(Icons.Filled.Refresh, uiText("Refresh")) }
-        }
+    // The refresh button sits in the shared top bar.
+    val refreshes = app.ui.scheduleRefresh
+    Column(Modifier.fillMaxSize()) {
         Loader(key = "schedule-$refreshes", load = {
-            cachedSchedule?.takeIf { System.currentTimeMillis() - it.first < SCHEDULE_MAX_AGE_MS }?.second
-                ?: app.pages.schedule().also { cachedSchedule = System.currentTimeMillis() to it }
+            // Only a new tap of Refresh skips the six-hour cache, not every later visit.
+            val force = refreshes > scheduleRefreshDone
+            scheduleRefreshDone = refreshes
+            SiteLists.schedule(app, force)
         },
             placeholder = { PosterGridPlaceholder() }) { week, _ ->
             val pager = rememberPagerState(initialPage = app.ui.scheduleDay.coerceIn(0, 6).takeIf { app.ui.scheduleDay >= 0 } ?: 0) { 7 }
@@ -186,7 +183,7 @@ fun BrowseScreen(app: OrbitApp, navigator: Navigator) {
             .collect { last -> if (last >= grid.layoutInfo.totalItemsCount - 6) loadNext() }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query, onValueChange = { query = it }, singleLine = true,
@@ -353,14 +350,14 @@ private fun CardGrid(cards: List<AnimeCard>, followed: Set<String>, navigator: N
 @Composable
 fun LibraryScreen(app: OrbitApp, navigator: Navigator) {
     val library by rememberLibrary(app) { it }
+    // The sidebar sets the filter: "All", a status, or Favorites (every status, starred only).
     val filter = app.ui.libraryFilter
+    val favoriteOnly = filter == FAVORITES
     var query by rememberSaveable { mutableStateOf("") }
-    var favoriteOnly by rememberSaveable { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf("Unwatched") }
-    var history by remember { mutableStateOf(false) }
-    val items by remember(library, filter, query, favoriteOnly, sort) {
+    val items by remember(library, filter, query, sort) {
         derivedStateOf {
-            library.follows.values.filter { f -> (filter == "All" || f.status == filter) && (!favoriteOnly || f.favorite) &&
+            library.follows.values.filter { f -> (filter == "All" || favoriteOnly || f.status == filter) && (!favoriteOnly || f.favorite) &&
                     (query.isBlank() || f.title.contains(query, true) || f.tags.any { it.contains(query, true) }) }
                 .sortedWith(when (sort) {
                     "Title" -> compareBy<FollowedAnime> { it.title.lowercase() }
@@ -371,22 +368,20 @@ fun LibraryScreen(app: OrbitApp, navigator: Navigator) {
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(uiText("Library"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            IconButton(onClick = { navigator.open(Route.Settings) }) { Icon(Icons.Filled.Settings, "Settings") }
-        }
+    Column(Modifier.fillMaxSize()) {
         OutlinedTextField(query, { query = it }, placeholder = { Text(tr(app, "Search titles or tags", "ابحث بالعناوين أو الوسوم")) },
             singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(favoriteOnly, { favoriteOnly = !favoriteOnly }, { Text(tr(app, "Favorites", "المفضلة")) })
-            TextButton(onClick = { history = true }) { Text(tr(app, "Watch history", "سجل المشاهدة")) }
-        }
         ChoiceRow(listOf("Unwatched", "Title", "Rating", "Recent"), sort, { it }) { sort = it }
+        // The same filters as the sidebar, for switching without opening it.
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf("All") + STATUSES) { status ->
-                val count = if (status == "All") library.follows.size else library.follows.values.count { it.status == status }
-                FilterChip(selected = filter == status, onClick = { app.ui.libraryFilter = status }, label = { Text(uiText(status) + " · $count") })
+            items(listOf("All") + STATUSES + FAVORITES) { status ->
+                val count = when (status) {
+                    "All" -> library.follows.size
+                    FAVORITES -> library.follows.values.count { it.favorite }
+                    else -> library.follows.values.count { it.status == status }
+                }
+                FilterChip(selected = filter == status, onClick = { app.ui.libraryFilter = status },
+                    label = { Text((if (status == FAVORITES) tr(app, "Favorites", "المفضلة") else uiText(status)) + " · $count") })
             }
         }
         if (items.isEmpty()) {
@@ -397,16 +392,6 @@ fun LibraryScreen(app: OrbitApp, navigator: Navigator) {
             items(items, key = { it.slug }) { f -> LibraryCard(f, library) { navigator.open(Route.Anime(f.slug, f.isMovie, f.title, f.poster)) } }
         }
     }
-    if (history) androidx.compose.material3.AlertDialog(onDismissRequest = { history = false }, title = { Text(tr(app, "Recent viewing history", "سجل المشاهدة الأخير")) }, text = {
-        LazyColumn(Modifier.heightIn(max = 400.dp)) {
-            items(library.progress.values.sortedByDescending { it.updatedAt }, key = { it.key }) { entry ->
-                TextButton(onClick = { history = false; navigator.open(Route.Player(entry.ref, entry.title, entry.poster)) }) {
-                    Text(entry.title + (if (entry.number > 0) " · E${entry.number}" else "") + "\n" +
-                        java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(entry.updatedAt)))
-                }
-            }
-        }
-    }, confirmButton = { TextButton(onClick = { history = false }) { Text(tr(app, "Done", "تم")) } })
 }
 
 /** Watching shows progress, Dropped / On hold where you stopped, Completed and Planning stay plain. */
@@ -459,11 +444,24 @@ fun SearchScreen(app: OrbitApp, navigator: Navigator) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
 
     LaunchedEffect(Unit) { if (memory.searchResults == null) focus.requestFocus() }
-    // Suggestions from the saved catalogue appear as you type, before the site answers.
+    // Suggestions appear as you type: the site's own (titles, posters, English names too),
+    // or the catalogue saved on the phone when the site doesn't answer.
     var catalogueReady by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { runCatching { com.animeorbit.app.site.Catalogue.load(app, app.pages) }; catalogueReady = true }
-    val suggestions = remember(query, catalogueReady) {
-        if (query.trim() == memory.searchedFor && memory.searchResults != null) emptyList() else com.animeorbit.app.site.Catalogue.suggest(query)
+    var live by remember { mutableStateOf<Pair<String, List<com.animeorbit.app.site.AnimeCard>>?>(null) }
+    LaunchedEffect(query) {
+        val q = query.trim()
+        if (q.length < 2 || (q == memory.searchedFor && memory.searchResults != null)) return@LaunchedEffect
+        delay(250)
+        runCatching { app.pages.suggest(q) }.onSuccess { live = q to it }
+    }
+    val suggestions = remember(query, catalogueReady, live) {
+        val q = query.trim()
+        when {
+            q == memory.searchedFor && memory.searchResults != null -> emptyList()
+            live?.first == q && live!!.second.isNotEmpty() -> live!!.second.map { com.animeorbit.app.site.CatalogueEntry(it.slug, it.isMovie) to it.title }
+            else -> com.animeorbit.app.site.Catalogue.suggest(query).map { it to it.title }
+        }
     }
     LaunchedEffect(query) {
         memory.searchQuery = query
@@ -496,10 +494,10 @@ fun SearchScreen(app: OrbitApp, navigator: Navigator) {
             horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(bottom = 4.dp)
         ) {
             items(suggestions.size) { i ->
-                val entry = suggestions[i]
+                val (entry, title) = suggestions[i]
                 androidx.compose.material3.SuggestionChip(
-                    onClick = { navigator.open(Route.Anime(entry.slug, entry.isMovie, entry.title)) },
-                    label = { Text(entry.title + if (entry.isMovie) " · فيلم" else "", maxLines = 1) }
+                    onClick = { navigator.open(Route.Anime(entry.slug, entry.isMovie, title)) },
+                    label = { Text(title + if (entry.isMovie) " · فيلم" else "", maxLines = 1) }
                 )
             }
         }

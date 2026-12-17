@@ -129,6 +129,25 @@ object WitAnimeParser {
         }.distinct().sorted()
     }
 
+    /** /search/suggest?q=: JSON {results: [{title, alternative_title, poster, url, type}]}. */
+    fun suggestions(json: String): List<AnimeCard> {
+        val results = org.json.JSONObject(json).optJSONArray("results") ?: return emptyList()
+        return (0 until results.length()).mapNotNull { index ->
+            val item = results.optJSONObject(index) ?: return@mapNotNull null
+            val match = TITLE_PAGE.find(pathOf(item.optString("url"))) ?: return@mapNotNull null
+            AnimeCard(match.groupValues[2], item.optString("title").ifBlank { match.groupValues[2] }, item.optString("poster"),
+                match.groupValues[1] == "movie")
+        }
+    }
+
+    /** /new-episodes?page=N: JSON {page, html (the cards), hasOlder}. */
+    fun newEpisodes(json: String): NewEpisodesPage {
+        val data = org.json.JSONObject(json)
+        val cards = org.jsoup.Jsoup.parseBodyFragment(data.optString("html"), Site.ORIGIN + "/")
+            .select("a[href]").mapNotNull { episodeCard(it) }.distinctBy { it.ref.key }
+        return NewEpisodesPage(data.optInt("page", 1), cards, data.optBoolean("hasOlder", false))
+    }
+
     fun episodeCard(link: Element): EpisodeCard? {
         val match = WATCH.find(pathOf(link.absUrl("href"))) ?: return null
         if (match.groupValues[1] == "movie") return null

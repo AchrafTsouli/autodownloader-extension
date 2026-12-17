@@ -24,6 +24,10 @@ object Catalogue {
             runCatching { pages.catalogue() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { fresh ->
                 entries = fresh
                 file.writeText(fresh.joinToString("\n") { (if (it.isMovie) "m " else "a ") + it.slug })
+            } ?: run {
+                // Since Dec 2026 the site refuses its sitemaps (HTTP 403): keep the saved copy and
+                // ask again in a week rather than on every search. Search uses the site's suggestions meanwhile.
+                if (file.exists()) file.setLastModified(System.currentTimeMillis())
             }
         }
         entries
