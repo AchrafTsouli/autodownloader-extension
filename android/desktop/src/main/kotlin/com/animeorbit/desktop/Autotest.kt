@@ -56,6 +56,14 @@ object Autotest {
                 // Seek forward with the keyboard handler, then check time moved.
                 com.animeorbit.desktop.ui.Keys.handler?.let { app.log("autotest: player keyboard handler present") }
                 delay(5_000); capture("player-45s")
+                // Switch episodes while video plays (this crashed in Skia before 21 Dec 2026).
+                val n = episode.number ?: 1
+                val others = listOf(n - 1, n - 2, n - 1, n).filter { it >= 1 }
+                for ((i, number) in others.withIndex()) {
+                    app.log("autotest: switching to ${episode.slug}/$number")
+                    navigator.replace(Route.Player(EpisodeRef(episode.slug, number), episode.slug, ""))
+                    delay(18_000); capture("switch-${i + 1}-ep$number")
+                }
             }
             navigator.back(); delay(1_500); capture("after-back")
         } catch (e: Exception) {

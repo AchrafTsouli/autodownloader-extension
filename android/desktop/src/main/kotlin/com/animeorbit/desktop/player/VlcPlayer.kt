@@ -131,11 +131,15 @@ class VlcPlayer : AutoCloseable {
         override fun getBufferFormat(sourceWidth: Int, sourceHeight: Int): BufferFormat {
             width = sourceWidth; height = sourceHeight
             val info = ImageInfo(sourceWidth, sourceHeight, ColorType.BGRA_8888, ColorAlphaType.OPAQUE)
+            // The screen may still be drawing the last frame of the previous video. Free the old
+            // bitmaps only on the UI thread, after the screen has dropped them: freeing them here
+            // crashed the app inside Skia when switching episodes (21 Dec 2026).
+            val old = bitmaps.copyOf()
             for (i in 0..1) {
-                bitmaps[i]?.close()
                 bitmaps[i] = Bitmap().apply { allocPixels(info) }
                 images[i] = bitmaps[i]!!.asComposeImageBitmap()
             }
+            ui { image = null; old.forEach { it?.close() } }
             bytes = ByteArray(sourceWidth * sourceHeight * 4)
             return RV32BufferFormat(sourceWidth, sourceHeight)
         }
