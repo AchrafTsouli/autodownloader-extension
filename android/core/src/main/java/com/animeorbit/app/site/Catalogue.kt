@@ -1,6 +1,5 @@
 package com.animeorbit.app.site
 
-import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -13,9 +12,9 @@ object Catalogue {
     private const val MAX_AGE = 7 * 24 * 3_600_000L
     @Volatile private var entries: List<CatalogueEntry> = emptyList()
 
-    suspend fun load(context: Context, pages: WitAnimePages): List<CatalogueEntry> = withContext(Dispatchers.IO) {
+    suspend fun load(dir: File, pages: WitAnimePages): List<CatalogueEntry> = withContext(Dispatchers.IO) {
         if (entries.isNotEmpty()) return@withContext entries
-        val file = File(context.filesDir, "catalogue.txt")
+        val file = File(dir, "catalogue.txt")
         if (file.exists()) entries = file.readLines().mapNotNull { line ->
             val (kind, slug) = line.split(' ', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
             CatalogueEntry(slug, kind == "m")

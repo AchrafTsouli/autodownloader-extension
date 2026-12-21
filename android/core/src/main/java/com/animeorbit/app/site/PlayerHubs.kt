@@ -1,6 +1,5 @@
 package com.animeorbit.app.site
 
-import android.util.Base64
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
@@ -140,7 +139,7 @@ object PlayerHubs {
                     if (!answer.optBoolean("success")) continue
                     val player = decrypt(answer.getString("d"), key)
                     if (!player.startsWith("http")) continue
-                    android.util.Log.d("AnimeOrbit", "yonaplay server -> ${player.substringBefore('#').take(120)}")
+                    CoreLog.d("yonaplay server -> ${player.substringBefore('#').take(120)}")
                     (if (DOT.containsMatchIn(player)) Dotplay.resolve(player, userAgent, "$origin/") else HostStreams.resolve(player, userAgent, maxHeight))?.let { return it }
                 } catch (e: IOException) { lastError = e }
             }
@@ -161,7 +160,7 @@ object PlayerHubs {
 
         /** base64(iv[12] + tag[16] + ciphertext), AES-256-GCM with SHA-256(key). */
         fun decrypt(data: String, key: String): String {
-            val raw = Base64.decode(data, Base64.DEFAULT)
+            val raw = java.util.Base64.getMimeDecoder().decode(data)
             return decrypt(raw, key)
         }
 

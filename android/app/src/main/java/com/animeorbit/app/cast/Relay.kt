@@ -172,7 +172,7 @@ object Relay {
     suspend fun publish(context: Context, source: RelaySource, userAgent: String, maxHeight: Int): RelayMedia = withContext(Dispatchers.IO) {
         start(context)
         val factory: DataSource.Factory = when (source) {
-            is RelaySource.Network -> com.animeorbit.app.site.HostStreams.Factory(OkHttpDataSource.Factory(StreamStore.httpClient).setUserAgent(userAgent).setDefaultRequestProperties(source.headers))
+            is RelaySource.Network -> com.animeorbit.app.site.HostDataSourceFactory(OkHttpDataSource.Factory(StreamStore.httpClient).setUserAgent(userAgent).setDefaultRequestProperties(source.headers))
             is RelaySource.Saved -> StreamStore.dataSource(context, source.record, userAgent, offline = true)
             is RelaySource.File -> DefaultDataSource.Factory(context)
         }

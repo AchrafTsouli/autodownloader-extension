@@ -11,8 +11,6 @@ import org.json.JSONObject
 import java.util.UUID
 import kotlin.coroutines.resume
 
-data class SiteResponse(val status: Int, val body: String)
-
 /** Runs JavaScript in the page and returns its JSON-encoded result. */
 suspend fun WebView.evaluate(js: String): String = withContext(Dispatchers.Main) {
     suspendCancellableCoroutine { continuation ->

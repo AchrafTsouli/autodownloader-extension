@@ -40,6 +40,8 @@ import com.animeorbit.app.site.SessionEngine
 import com.animeorbit.app.site.Site
 import com.animeorbit.app.site.SiteSource
 import com.animeorbit.app.site.configureWebView
+import com.animeorbit.app.site.emptyResponse
+import com.animeorbit.app.site.isBlocked
 import com.animeorbit.app.site.evaluate
 import com.animeorbit.app.site.newSlot
 import com.animeorbit.app.site.parseSources

@@ -15,3 +15,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "AnimeOrbitAndroid"
 include(":app")
+// Shared by the Android app and the desktop app (site, library, playback rules).
+include(":core")
+// Anime Orbit for Windows (Compose Desktop).
+include(":desktop")

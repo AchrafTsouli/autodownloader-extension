@@ -1,6 +1,5 @@
 package com.animeorbit.app.data
 
-import android.content.Context
 import com.animeorbit.app.site.AnimeDetails
 import com.animeorbit.app.site.EpisodeRef
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -150,9 +149,9 @@ data class LibraryData(
     fun progressOf(ref: EpisodeRef) = progress[ref.key]
 }
 
-/** Everything the app remembers, in one JSON file on the phone. */
-class Library(context: Context) {
-    private val file = File(context.filesDir, "library.json")
+/** Everything the app remembers, in one JSON file in [dir] (the phone's app files, or the desktop app's data folder). */
+class Library(dir: File) {
+    private val file = File(dir, "library.json")
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; prettyPrint = false }
     private val lock = Any()
     private val _state = MutableStateFlow(load())

@@ -447,7 +447,7 @@ fun SearchScreen(app: OrbitApp, navigator: Navigator) {
     // Suggestions appear as you type: the site's own (titles, posters, English names too),
     // or the catalogue saved on the phone when the site doesn't answer.
     var catalogueReady by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { com.animeorbit.app.site.Catalogue.load(app, app.pages) }; catalogueReady = true }
+    LaunchedEffect(Unit) { runCatching { com.animeorbit.app.site.Catalogue.load(app.filesDir, app.pages) }; catalogueReady = true }
     var live by remember { mutableStateOf<Pair<String, List<com.animeorbit.app.site.AnimeCard>>?>(null) }
     LaunchedEffect(query) {
         val q = query.trim()

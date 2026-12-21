@@ -82,7 +82,7 @@ object StreamStore {
 
     fun dataSource(context: Context, record: DownloadRecord, userAgent: String, offline: Boolean = false): CacheDataSource.Factory {
         val http = OkHttpDataSource.Factory(httpClient).setUserAgent(userAgent).setDefaultRequestProperties(record.headers)
-        return CacheDataSource.Factory().setCache(cache(context)).setUpstreamDataSourceFactory(if (offline) null else com.animeorbit.app.site.HostStreams.Factory(http))
+        return CacheDataSource.Factory().setCache(cache(context)).setUpstreamDataSourceFactory(if (offline) null else com.animeorbit.app.site.HostDataSourceFactory(http))
     }
 
     fun mediaItem(record: DownloadRecord): MediaItem = MediaItem.Builder()
