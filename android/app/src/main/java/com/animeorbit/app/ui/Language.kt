@@ -33,7 +33,7 @@ private val ARABIC = mapOf(
     "Download new episodes automatically" to "تحميل الحلقات الجديدة تلقائياً", "Only on Wi-Fi" to "على الشبكات غير المحدودة فقط", "Download method" to "طريقة التحميل", "Stream (fast, in the app)" to "البث (داخل التطبيق)", "File hosts (MP4 file)" to "سيرفرات الملفات", "Download connections" to "اتصالات التحميل",
     "Host order (Send always asks you to solve a check, so it stays last)" to "ترتيب سيرفرات التحميل (Send أخيراً لأنه يحتاج تحققاً)", "New-episode alerts" to "تنبيهات الحلقات الجديدة", "New-episode notifications (checked every 15 minutes)" to "تنبيهات الحلقات الجديدة (فحص دوري كل 15 دقيقة)",
     "Check now" to "افحص الآن", "Notification settings" to "إعدادات التنبيهات", "Allow background activity" to "السماح بالعمل في الخلفية", "Export" to "تصدير", "Import" to "استيراد", "Import also accepts the Anime Orbit extension's backup file." to "يمكن أيضاً استيراد نسخة إضافة Anime Orbit.",
-    "Audio: automatic" to "الصوت: تلقائي", "Subtitles off" to "إيقاف الترجمة", "fit" to "احتواء", "fill" to "ملء", "original" to "الأبعاد الأصلية", "Original" to "أصلي", "Sharpen" to "حدة", "Sharp+" to "حدة قوية",
+    "Audio: automatic" to "الصوت: تلقائي", "Subtitles off" to "إيقاف الترجمة", "fit" to "احتواء", "fill" to "ملء الشاشة", "stretch" to "تمديد", "original" to "تمديد", "Original" to "أصلي", "Sharpen" to "حدة", "Sharp+" to "حدة قوية",
     "Unwatched" to "غير المشاهد", "Title" to "العنوان", "Rating" to "التقييم", "Recent" to "الأحدث", "See all" to "عرض الكل", "swipe ↓ to remove" to "اسحب للأسفل للإزالة",
     "Type a title in English or Japanese romaji, at least two letters." to "أدخل عنواناً بالإنجليزية أو الروماجي، حرفين على الأقل."
 )

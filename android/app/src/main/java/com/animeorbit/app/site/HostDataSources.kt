@@ -16,13 +16,18 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 
 private val megaClient = OkHttpClient.Builder()
-    .connectTimeout(15, TimeUnit.SECONDS)
-    .readTimeout(30, TimeUnit.SECONDS)
+    .dispatcher(okhttp3.Dispatcher().apply {
+        maxRequests = 32
+        maxRequestsPerHost = 12
+    })
+    .connectionPool(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
+    .connectTimeout(12, TimeUnit.SECONDS)
+    .readTimeout(25, TimeUnit.SECONDS)
     .build()
 
 /** Reads `mega://` addresses: fetches the encrypted bytes and decrypts them as they arrive. */
 @OptIn(UnstableApi::class)
-class MegaDataSource : BaseDataSource(true) {
+class MegaDataSource(private val readAhead: Boolean = false) : BaseDataSource(true) {
     private var uri: Uri? = null
     private var input: InputStream? = null
     private var response: okhttp3.Response? = null
@@ -40,7 +45,10 @@ class MegaDataSource : BaseDataSource(true) {
         if (dataSpec.position > link.size) throw androidx.media3.datasource.DataSourceException(androidx.media3.common.PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         val length = if (dataSpec.length == C.LENGTH_UNSET.toLong()) link.size - dataSpec.position else minOf(dataSpec.length, link.size - dataSpec.position)
         remaining = length
-        if (length > 0) {
+        if (readAhead && length > 512 * 1024) {
+            input = RangeInput(megaClient, link.url, dataSpec.position, length)
+            cipher = HostStreams.Mega.cipher(key, dataSpec.position)
+        } else if (length > 0) {
             val end = dataSpec.position + length - 1
             val call = megaClient.newCall(Request.Builder().url("${link.url}/${dataSpec.position}-$end").build())
             val answer = call.execute()
@@ -84,12 +92,12 @@ class MegaDataSource : BaseDataSource(true) {
 
 /** [upstream] for ordinary addresses, [MegaDataSource] for `mega://` ones. */
 @OptIn(UnstableApi::class)
-class HostDataSourceFactory(private val upstream: DataSource.Factory) : DataSource.Factory {
-    override fun createDataSource(): DataSource = Routing(upstream.createDataSource())
+class HostDataSourceFactory(private val upstream: DataSource.Factory, private val readAhead: Boolean = false) : DataSource.Factory {
+    override fun createDataSource(): DataSource = Routing(upstream.createDataSource(), readAhead)
 }
 
 @OptIn(UnstableApi::class)
-private class Routing(private val http: DataSource) : DataSource {
+private class Routing(private val http: DataSource, private val readAhead: Boolean) : DataSource {
     private var current: DataSource? = null
     private val listeners = mutableListOf<androidx.media3.datasource.TransferListener>()
     override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {
@@ -97,7 +105,7 @@ private class Routing(private val http: DataSource) : DataSource {
         http.addTransferListener(transferListener)
     }
     override fun open(dataSpec: DataSpec): Long {
-        val source = if (HostStreams.Mega.isAddress(dataSpec.uri.toString())) MegaDataSource().also { mega -> listeners.forEach(mega::addTransferListener) } else http
+        val source = if (HostStreams.Mega.isAddress(dataSpec.uri.toString())) MegaDataSource(readAhead).also { mega -> listeners.forEach(mega::addTransferListener) } else http
         current = source
         return source.open(dataSpec)
     }

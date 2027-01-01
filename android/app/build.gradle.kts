@@ -15,6 +15,9 @@ val releaseKeys = Properties().apply {
     if (file.exists()) file.inputStream().use { load(it) }
 }
 
+// Optional parallel install when the original app's signing key is unavailable.
+val standalone = providers.gradleProperty("orbitStandalone").orNull == "true"
+
 android {
     namespace = "com.animeorbit.app"
     compileSdk {
@@ -25,8 +28,8 @@ android {
         applicationId = "com.animeorbit.app"
         minSdk = 29
         targetSdk = 37
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 9
+        versionName = "2.1.0"
         manifestPlaceholders["appLabel"] = "Anime Orbit"
     }
 
@@ -46,6 +49,10 @@ android {
             manifestPlaceholders["appLabel"] = "Orbit Debug"
         }
         release {
+            if (standalone) {
+                applicationIdSuffix = ".playtest"
+                manifestPlaceholders["appLabel"] = "Anime Orbit 1.4.2"
+            }
             // Shrunk and optimized: Compose runs several times faster than in the debug build.
             isMinifyEnabled = true
             isShrinkResources = true

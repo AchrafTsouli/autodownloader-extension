@@ -16,14 +16,14 @@ import java.util.concurrent.TimeUnit
  */
 object EmbedHosts {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
     private val DRIVE = Regex("""^https?://(?:docs|drive)\.google\.com/(?:file/d/|open\?id=|uc\?.*?id=)([A-Za-z0-9_-]{20,})""", RegexOption.IGNORE_CASE)
     private val MAIL = Regex("""^https?://(?:www\.|m\.|videoapi\.)?my\.mail\.ru/+(?:video/embed|\+/video/meta)/(\d+)""", RegexOption.IGNORE_CASE)
     /** Hosts whose player page carries its video address in the HTML. */
-    private val PAGE_HOSTS = Regex("""(^|\.)(yourupload\.com|mp4upload\.com|4shared\.com)$""", RegexOption.IGNORE_CASE)
+    private val PAGE_HOSTS = Regex("""(^|\.)(yourupload\.com|mp4upload\.com|4shared\.com|uqload\.[a-z]+)$""", RegexOption.IGNORE_CASE)
 
     fun handles(url: String): Boolean = DRIVE.containsMatchIn(url) || MAIL.containsMatchIn(url) || PlayerHubs.handles(url) ||
         (url.startsWith("http", true) && PAGE_HOSTS.containsMatchIn(host(url)))
@@ -112,7 +112,9 @@ object EmbedHosts {
             val html = get(frameUrl, userAgent, Site.ORIGIN + "/").use { it.body.string() }
             val url = find(html) ?: return null
             val origin = runCatching { java.net.URI(frameUrl).let { "${it.scheme}://${it.host}/" } }.getOrDefault(frameUrl)
-            return CapturedStream(url, mapOf("Referer" to frameUrl, "Origin" to origin.trimEnd('/')), frameUrl, progressive = !url.contains(".m3u8", true))
+            // mp4upload's CDN checks the site root referer rather than the full embed path.
+            val referer = if (host(frameUrl).contains("mp4upload", true)) origin else frameUrl
+            return CapturedStream(url, mapOf("Referer" to referer, "Origin" to origin.trimEnd('/')), frameUrl, progressive = !url.contains(".m3u8", true))
         }
 
         /** The video address in a page: og:video first, then playlists, then MP4 files. */

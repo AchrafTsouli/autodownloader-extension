@@ -7,6 +7,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -18,7 +19,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -65,29 +69,43 @@ fun PosterCard(
 ) {
     val base = if (width != null) Modifier.width(width) else Modifier.fillMaxWidth()
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    Column(base.clip(RoundedCornerShape(12.dp)).combinedClickable(
+    Column(base.clip(RoundedCornerShape(14.dp)).combinedClickable(
         onClick = onClick,
         onLongClick = onLongClick?.let { action -> { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); action() } }
     )) {
-        Box {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .border(1.dp, Celestial.CardBorder, RoundedCornerShape(14.dp))
+        ) {
             AsyncImage(
                 model = poster,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                modifier = Modifier.fillMaxSize()
             )
             if (badge != null) {
+                val accentBadge = badge == "NEW" || badge == "✓"
                 Text(
-                    badge, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = Color.Black,
-                    modifier = Modifier.padding(6.dp).clip(RoundedCornerShape(6.dp)).background(Color.White).padding(horizontal = 6.dp, vertical = 2.dp)
+                    badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (accentBadge) Celestial.OnViolet else Color.White,
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (accentBadge) Celestial.Aurora else Celestial.GlassPhoto)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                )
+            }
+            if (progress != null && progress > 0.01f) {
+                OrbitalBar(
+                    progress,
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp)
                 )
             }
         }
-        if (progress != null) {
-            OrbitProgress(progress, Modifier.fillMaxWidth().padding(top = 4.dp).height(3.dp))
-        }
-        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 6.dp))
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 7.dp))
         if (subtitle != null) {
             Text(subtitle, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -97,7 +115,8 @@ fun PosterCard(
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable (() -> Unit)? = null) {
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Box(Modifier.width(3.dp).height(18.dp).clip(RoundedCornerShape(50)).background(Celestial.Violet))
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f).padding(start = 8.dp))
         trailing?.invoke()
     }
 }
@@ -107,7 +126,7 @@ fun SectionTitle(text: String, modifier: Modifier = Modifier, trailing: @Composa
 fun <T> Loader(
     key: Any?,
     load: suspend () -> T,
-    placeholder: @Composable () -> Unit = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() } },
+    placeholder: @Composable () -> Unit = { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Celestial.Violet) } },
     content: @Composable (T, reload: () -> Unit) -> Unit
 ) {
     var attempt by remember(key) { mutableIntStateOf(0) }
@@ -122,10 +141,15 @@ fun <T> Loader(
         current != null -> content(current) { attempt++ }
         error != null -> Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
-            Text(uiText("Could not reach WitAnime"), style = MaterialTheme.typography.titleMedium)
-            Text(error.orEmpty(), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 8.dp))
-            Button(onClick = { attempt++ }) { Text(uiText("Retry")) }
+            Column(
+                Modifier.celestialCard(RoundedCornerShape(22.dp), borderColor = Celestial.Rose.copy(alpha = 0.35f)).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(uiText("Could not reach WitAnime"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Text(error.orEmpty(), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 10.dp))
+                Button(onClick = { attempt++ }, shape = RoundedCornerShape(50)) { Text(uiText("Retry")) }
+            }
         }
         else -> placeholder()
     }
@@ -177,30 +201,35 @@ fun PosterRowPlaceholder() {
     }
 }
 
-/** Centered message with an icon, for empty lists. */
+/** Centered Celestial glass message with a luminous icon orb, for empty lists. */
 @Composable
 fun EmptyState(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, text: String, action: (@Composable () -> Unit)? = null) {
-    Column(Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
+    Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center) {
-        androidx.compose.material3.Icon(icon, null, Modifier.padding(bottom = 12.dp).width(56.dp).height(56.dp),
-            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
-        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
-        action?.let { Box(Modifier.padding(top = 16.dp)) { it() } }
+        Box(
+            Modifier
+                .padding(bottom = 16.dp)
+                .size(76.dp)
+                .clip(CircleShape)
+                .background(Brush.radialGradient(listOf(Celestial.Violet.copy(alpha = 0.24f), Color.Transparent)))
+                .border(1.dp, Celestial.Violet.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.material3.Icon(icon, null, Modifier.size(34.dp), tint = Celestial.Violet)
+        }
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (text.isNotBlank()) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+        }
+        action?.let { Box(Modifier.padding(top = 18.dp)) { it() } }
     }
 }
 
 /** A flat progress bar: filled part in the accent colour, a quiet track, no end dot. */
 @Composable
 fun OrbitProgress(fraction: Float, modifier: Modifier = Modifier) {
-    LinearProgressIndicator(
-        progress = { fraction.coerceIn(0f, 1f) },
-        modifier = modifier,
-        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-        gapSize = 0.dp,
-        drawStopIndicator = {}
-    )
+    OrbitalBar(fraction = fraction, modifier = modifier.height(4.dp))
 }
 
 /** True for the tab pager while a screen (anime page, player…) covers it: hidden tabs stop redrawing. */

@@ -84,7 +84,7 @@ data class Settings(
     val quality: String = "FHD",
     /** Quality sent to the TV when casting; separate so a data-saving phone setting does not shrink the TV picture. */
     val castQuality: String = "FHD",
-    val serverOrder: List<String> = listOf("hgcloud", "videa", "videas", "mega"),
+    val serverOrder: List<String> = listOf("yonaplay", "mega", "videa", "uqload", "videas", "hgcloud"),
     // Workupload and Gofile serve the MP4 itself; MediaFire serves a .zip that needs unzipping.
     val downloadHosts: List<String> = listOf("workupload", "gofile", "mediafire", "send"),
     val autoNext: Boolean = true,
@@ -96,6 +96,12 @@ data class Settings(
     val autoDownloadWifiOnly: Boolean = true,
     /** Pure-black backgrounds (AMOLED screens turn those pixels off). */
     val amoled: Boolean = false,
+    /** Color palette: "violet", "cyber", "aurora", "crimson", "gold", "sakura". */
+    val themePalette: String = "violet",
+    /** Surface mode: "obsidian", "amoled", "light" (empty falls back to [amoled]). */
+    val themeMode: String = "",
+    /** Adapt Home and Anime Detail ambient glow to the active poster. */
+    val adaptiveAura: Boolean = true,
     /** Play the dubbed version first when an episode has one. */
     val preferDub: Boolean = false,
     /** "stream": save the video stream inside the app (fast); "host": a file-host MP4 in Movies/. */
@@ -118,9 +124,21 @@ data class Settings(
     val language: String = "en",
     /** WitAnime's address; change it in Settings > Site if the site moves again. */
     val siteOrigin: String = com.animeorbit.app.site.Site.DEFAULT_ORIGIN,
+    /** Hardware loudness boost percentage (0..200) applied via LoudnessEnhancer. */
+    val audioBoost: Int = 0,
+    /** Automatically remove downloaded episode files once marked watched. */
+    val autoDeleteWatchedDownloads: Boolean = false,
+    /** Recent search queries (newest first, up to 10). */
+    val recentSearches: List<String> = emptyList(),
+    /** Optional AniList personal access token for 2-way watch progress sync. */
+    val anilistToken: String = "",
+    val anilistUser: String = "",
     /** Learned per streaming server: > 0 plays natively, -2 never does (see player/NativeServers.kt). */
     val nativeScores: Map<String, Int> = emptyMap()
-)
+) {
+    /** Effective surface mode: "obsidian", "amoled", or "light". */
+    val resolvedThemeMode: String get() = themeMode.ifEmpty { if (amoled) "amoled" else "obsidian" }
+}
 
 @Serializable
 data class PendingDownload(val slug: String, val number: Int, val title: String, val poster: String)
@@ -277,7 +295,14 @@ class Library(dir: File) {
         if (!file.exists()) return LibraryData()
         return runCatching {
             val data = json.decodeFromString(LibraryData.serializer(), file.readText())
-            if (data.settings.skipSeconds == 85) data.copy(settings = data.settings.copy(skipSeconds = 90)) else data
+            var settings = data.settings
+            if (settings.skipSeconds == 85) settings = settings.copy(skipSeconds = 90)
+            if ("yonaplay" !in settings.serverOrder) {
+                val upgraded = listOf("yonaplay") + settings.serverOrder.filter { it != "hgcloud" } +
+                    settings.serverOrder.filter { it == "hgcloud" }
+                settings = settings.copy(serverOrder = upgraded)
+            }
+            if (settings != data.settings) data.copy(settings = settings) else data
         }.getOrElse {
             val damaged = File(file.parentFile, "library-damaged-${System.currentTimeMillis()}.json")
             if (!file.renameTo(damaged)) { file.copyTo(damaged); file.delete() }

@@ -45,6 +45,13 @@ object PlayerHubs {
         else -> null
     }
 
+    /** Shared connection pool so hub API calls reuse warm TLS sockets instead of handshaking each time. */
+    private val baseClient = OkHttpClient.Builder()
+        .connectionPool(okhttp3.ConnectionPool(16, 5, TimeUnit.MINUTES))
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
     /** A client that keeps the cookies a player page sets, for that page's API calls only. */
     private fun session(): OkHttpClient {
         val jar = object : CookieJar {
@@ -54,7 +61,7 @@ object PlayerHubs {
             }
             override fun loadForRequest(url: HttpUrl) = synchronized(cookies) { cookies.filter { it.matches(url) } }
         }
-        return OkHttpClient.Builder().cookieJar(jar).connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build()
+        return baseClient.newBuilder().cookieJar(jar).build()
     }
 
     private fun OkHttpClient.text(request: Request): String = newCall(request).execute().use { response ->
@@ -147,14 +154,24 @@ object PlayerHubs {
             return null
         }
 
-        /** Server tokens, best quality within [maxHeight] first, then the rest from small to large. */
+        /** Server tokens, best quality within [maxHeight] first (fast Mega ahead of slow archive.org Dotplay). */
         fun order(qualities: JSONObject, maxHeight: Int): List<String> {
             val groups = qualities.keys().asSequence().map { key -> key to (QUALITY[key.lowercase()] ?: 0) }.toList()
             val fitting = groups.filter { it.second in 1..maxHeight }.sortedByDescending { it.second }
             val rest = groups.filter { it !in fitting }.sortedBy { it.second }
             return (fitting + rest).flatMap { (key, _) ->
                 val servers = qualities.optJSONObject(key)?.optJSONArray("servers") ?: return@flatMap emptyList()
-                (0 until servers.length()).mapNotNull { servers.optJSONObject(it)?.optString("token")?.takeIf(String::isNotEmpty) }
+                (0 until servers.length()).mapNotNull { index ->
+                    val item = servers.optJSONObject(index) ?: return@mapNotNull null
+                    val token = item.optString("token").takeIf(String::isNotEmpty) ?: return@mapNotNull null
+                    val name = item.optString("name").lowercase()
+                    val rank = when {
+                        "mega" in name -> 0
+                        "dotplay" in name -> 2
+                        else -> 1
+                    }
+                    Triple(rank, index, token)
+                }.sortedWith(compareBy({ it.first }, { it.second })).map { it.third }
             }
         }
 

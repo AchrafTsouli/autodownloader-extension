@@ -1,12 +1,25 @@
 package com.animeorbit.app.ui
 
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -82,22 +95,29 @@ fun NativeVideo(
     var showOutro by remember { mutableStateOf(false) }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var tracksVersion by remember { mutableIntStateOf(0) }
+    var audioSessionId by remember(item) { mutableIntStateOf(C.AUDIO_SESSION_ID_UNSET) }
+    var appliedEnhance by remember(item) { mutableStateOf(app.library.value.settings.enhance) }
     /** Brightness or volume being changed by a swipe: kind ("brightness"/"volume") and 0..1. */
     var level by remember { mutableStateOf<Pair<String, Float>?>(null) }
+    /** Double-tap seek ripple: (isForward, accumulatedSeconds, seq). */
+    var seekRipple by remember { mutableStateOf<Triple<Boolean, Int, Int>?>(null) }
+    /** Floating scrubber preview capsule: (targetMs, durationMs, deltaMs). */
+    var scrubPreview by remember { mutableStateOf<Triple<Long, Long, Long>?>(null) }
     /** "Resumed at 12:30 · Start over", for a few seconds after opening a half-watched episode. */
     var resumeChip by remember(item) { mutableStateOf(startAt > 10_000) }
     val player = remember(item) {
         val http = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(StreamStore.httpClient)
             .setUserAgent(app.userAgent).setDefaultRequestProperties(headers)
-        val source = androidx.media3.datasource.DefaultDataSource.Factory(activity, dataSource ?: com.animeorbit.app.site.HostDataSourceFactory(http))
+        val source = androidx.media3.datasource.DefaultDataSource.Factory(activity, dataSource ?: com.animeorbit.app.site.HostDataSourceFactory(http, readAhead = true))
         val load = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 45_000, 1_000, 2_000)
+            .setBufferDurationsMs(20_000, 50_000, 1_000, 2_000)
             .setTargetBufferBytes(48 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build()
         ExoPlayer.Builder(activity, SubtitleRenderers(activity, delayUs).setEnableDecoderFallback(true))
             .setTrackSelector(androidx.media3.exoplayer.trackselection.DefaultTrackSelector(activity))
             .setMediaSourceFactory(DefaultMediaSourceFactory(source)).setLoadControl(load).build().apply {
                 setAudioAttributes(AudioAttributes.DEFAULT, true)
                 setHandleAudioBecomingNoisy(true)
+                setVideoEffects(Enhance.effects(app.library.value.settings.enhance))
                 setMediaItem(item, startAt.coerceAtLeast(0))
                 prepare(); playWhenReady = true
             }
@@ -132,10 +152,38 @@ fun NativeVideo(
             .setMaxVideoSize(Int.MAX_VALUE, if (settings.quality == "Auto") Int.MAX_VALUE else height)
             .setExceedVideoConstraintsIfNecessary(!settings.qualityCeiling))
     }
-    LaunchedEffect(player, settings.enhance) { player.setVideoEffects(Enhance.effects(settings.enhance)) }
+    // Re-apply Picture Enhancement cleanly at runtime (Media3 needs re-prepare to rebuild GL effects).
+    LaunchedEffect(player, settings.enhance) {
+        if (settings.enhance == appliedEnhance) return@LaunchedEffect
+        appliedEnhance = settings.enhance
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.playWhenReady
+        player.setVideoEffects(Enhance.effects(settings.enhance))
+        player.prepare()
+        player.seekTo(pos)
+        player.playWhenReady = wasPlaying
+    }
+    // Hardware Audio Boost via LoudnessEnhancer bound to the player's real active audioSessionId.
+    DisposableEffect(player, audioSessionId, settings.audioBoost) {
+        val boost = settings.audioBoost.coerceIn(0, 200)
+        val sid = audioSessionId.takeIf { it != C.AUDIO_SESSION_ID_UNSET && it > 0 }
+        val enhancer = if (boost > 0 && sid != null) runCatching {
+            LoudnessEnhancer(sid).apply {
+                setTargetGain(boost * 10)
+                enabled = true
+            }
+        }.getOrNull() else null
+        onDispose { runCatching { enhancer?.release() } }
+    }
+    // Keep video scaling synced immediately (works with 1440p/Sharpen GL effects too!).
+    LaunchedEffect(playerView, player, settings.resizeMode) {
+        val view = playerView ?: return@LaunchedEffect
+        applyVideoFit(view, player, settings.resizeMode)
+    }
     LaunchedEffect(settings.subtitleDelayMs) { delayUs.set(settings.subtitleDelayMs * 1000); player.seekTo(player.currentPosition) }
     LaunchedEffect(feedback) { if (feedback != null) { delay(900); feedback = null } }
     LaunchedEffect(level) { if (level != null) { delay(900); level = null } }
+    LaunchedEffect(seekRipple) { if (seekRipple != null) { delay(850); seekRipple = null } }
     LaunchedEffect(resumeChip) { if (resumeChip) { delay(8_000); resumeChip = false } }
     // Sleep timer: the clock runs in PlayerScreen; every native player pauses when it fires.
     val sleepFired = com.animeorbit.app.player.SleepTimer.fired
@@ -147,13 +195,24 @@ fun NativeVideo(
             var checkedLength = false
             override fun onPlaybackStateChanged(state: Int) {
                 buffering = state == Player.STATE_BUFFERING
-                if (state == Player.STATE_READY && !checkedLength && minDurationMs > 0 && player.duration != C.TIME_UNSET) {
-                    checkedLength = true
-                    if (player.duration < minDurationMs) { player.pause(); errorCallback("Stream too short (${player.duration / 1000}s): probably an advert"); return }
+                if (state == Player.STATE_READY) {
+                    if (player.audioSessionId != C.AUDIO_SESSION_ID_UNSET && player.audioSessionId > 0) {
+                        audioSessionId = player.audioSessionId
+                    }
+                    if (!checkedLength && minDurationMs > 0 && player.duration != C.TIME_UNSET) {
+                        checkedLength = true
+                        if (player.duration < minDurationMs) { player.pause(); errorCallback("Stream too short (${player.duration / 1000}s): probably an advert"); return }
+                    }
                 }
                 if (state == Player.STATE_ENDED) {
                     progressCallback(player.duration, player.duration); endedCallback()
                 }
+            }
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                playerView?.post { playerView?.let { applyVideoFit(it, player, app.library.value.settings.resizeMode) } }
+            }
+            override fun onAudioSessionIdChanged(id: Int) {
+                if (id != C.AUDIO_SESSION_ID_UNSET && id > 0) audioSessionId = id
             }
             override fun onTracksChanged(tracks: Tracks) { tracksVersion++ }
             override fun onPlayerError(error: PlaybackException) { if (player.duration > 0) progressCallback(player.currentPosition, player.duration); errorCallback(error.errorCodeName) }
@@ -179,13 +238,16 @@ fun NativeVideo(
     // One lightweight watchdog; no library updates on every second/frame.
     LaunchedEffect(player) {
         var bufferSince = 0L
+        var lastBuffered = 0L
         var lastSave = 0L
         var failed = false
         while (true) {
             delay(1_000)
             val now = android.os.SystemClock.elapsedRealtime()
             if (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady) {
-                if (bufferSince == 0L) bufferSince = now
+                // A slow stream that is still filling its buffer is not stuck.
+                if (bufferSince == 0L || player.bufferedPosition > lastBuffered) bufferSince = now
+                lastBuffered = player.bufferedPosition
                 if (!failed && now - bufferSince >= 25_000) { failed = true; if (player.duration > 0) progressCallback(player.currentPosition, player.duration); errorCallback("Buffering timed out"); player.pause() }
             } else bufferSince = 0L
             if (player.isPlaying && player.duration > 0 && now - lastSave >= 10_000) {
@@ -201,19 +263,56 @@ fun NativeVideo(
         }
     }
     Box(Modifier.fillMaxSize()) {
-        AndroidView(factory = { context -> PlayerView(context).apply {
+        AndroidView(factory = { context ->
+            (android.view.LayoutInflater.from(context).inflate(com.animeorbit.app.R.layout.orbit_player_view, null, false) as PlayerView).apply {
             this.player = player; playerView = this
             setShowNextButton(false); setShowPreviousButton(false)
             setShowSubtitleButton(true)
+            // Keep internal frame at RESIZE_MODE_FIT so Media3 GL VideoEffects (1440p/Sharpen)
+            // never pillarbox inside the surface, then scale exo_content_frame cleanly to Fill/Stretch.
+            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+            clipChildren = true
+            val contentFrame = findViewById<android.view.View>(androidx.media3.ui.R.id.exo_content_frame)
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                applyVideoFit(this, player, app.library.value.settings.resizeMode)
+            }
+            contentFrame?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                applyVideoFit(this, player, app.library.value.settings.resizeMode)
+            }
             // Speed, tracks and quality live in the app's own Playback options (top bar), so the
             // player's duplicate settings gear is hidden.
             findViewById<android.view.View>(androidx.media3.ui.R.id.exo_settings)?.visibility = android.view.View.GONE
             setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { controls = it == android.view.View.VISIBLE })
-            attachPlayerGestures(this, player, activity, { locked }, { app.library.value.settings.seekSeconds }, { kind, value -> level = kind to value }) { feedback = it }
+            // Floating timestamp preview while dragging the ExoPlayer seek bar.
+            (findViewById<android.view.View>(androidx.media3.ui.R.id.exo_progress) as? androidx.media3.ui.TimeBar)?.addListener(object : androidx.media3.ui.TimeBar.OnScrubListener {
+                private var startPos = 0L
+                override fun onScrubStart(timeBar: androidx.media3.ui.TimeBar, position: Long) {
+                    startPos = player.currentPosition
+                    scrubPreview = Triple(position, player.duration.coerceAtLeast(1L), position - startPos)
+                }
+                override fun onScrubMove(timeBar: androidx.media3.ui.TimeBar, position: Long) {
+                    scrubPreview = Triple(position, player.duration.coerceAtLeast(1L), position - startPos)
+                }
+                override fun onScrubStop(timeBar: androidx.media3.ui.TimeBar, position: Long, canceled: Boolean) {
+                    scrubPreview = null
+                }
+            })
+            attachPlayerGestures(
+                view = this, player = player, activity = activity, locked = { locked },
+                seekSeconds = { app.library.value.settings.seekSeconds },
+                level = { kind, value -> level = kind to value },
+                onRipple = { forward, secs ->
+                    val prev = seekRipple
+                    val nextSecs = if (prev != null && prev.first == forward) prev.second + secs else secs
+                    seekRipple = Triple(forward, nextSecs, (prev?.third ?: 0) + 1)
+                },
+                onScrub = { preview -> scrubPreview = preview },
+                show = { feedback = it }
+            )
         } }, update = { view ->
             view.keepScreenOn = player.playWhenReady
             view.useController = !locked && !activity.inPip
-            view.resizeMode = when (settings.resizeMode) { "fill" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM; "original" -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT; else -> AspectRatioFrameLayout.RESIZE_MODE_FIT }
+            applyVideoFit(view, player, settings.resizeMode)
             view.subtitleView?.apply {
                 setFractionalTextSize(0.0533f * settings.subtitleSize)
                 setStyle(CaptionStyleCompat(android.graphics.Color.WHITE,
@@ -245,56 +344,210 @@ fun NativeVideo(
                     locked = false; playerView?.showController()
                 }
             }
-            if (buffering && !locked) Column(Modifier.align(Alignment.Center).background(Color(0xB3000000)).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator(); Text(tr(app, "Buffering…", "جارٍ التخزين المؤقت…"), color = Color.White)
+            if (buffering && !locked) Row(
+                Modifier.align(Alignment.Center)
+                    .celestialGlass(RoundedCornerShape(50), borderColor = Color.White.copy(alpha = 0.2f), fill = Celestial.GlassPhoto)
+                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = Celestial.Violet)
+                Text(tr(app, "Buffering…", "جارٍ التخزين المؤقت…"), color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             }
-            feedback?.let { Text(it, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color(0xB3000000), androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).padding(14.dp)) }
+            // Double-tap seek ripple on left/right edge
+            AnimatedVisibility(
+                visible = seekRipple != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                seekRipple?.let { (forward, secs, _) ->
+                    Box(Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .align(if (forward) Alignment.CenterEnd else Alignment.CenterStart)
+                                .fillMaxHeight()
+                                .fillMaxWidth(0.36f)
+                                .clip(
+                                    if (forward) RoundedCornerShape(topStartPercent = 50, bottomStartPercent = 50)
+                                    else RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50)
+                                )
+                                .background(
+                                    Brush.radialGradient(listOf(Celestial.Violet.copy(alpha = 0.34f), Color.Black.copy(alpha = 0.22f)))
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                if (forward) Icons.Filled.FastForward else Icons.Filled.FastRewind,
+                                contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp)
+                            )
+                            Text(
+                                (if (forward) "+" else "−") + "${secs}s",
+                                color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            // Floating frosted Scrubber Preview Capsule
+            scrubPreview?.let { (pos, dur, delta) ->
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .safeDrawingPadding()
+                        .padding(top = 68.dp)
+                        .celestialGlass(RoundedCornerShape(18.dp), borderColor = Celestial.Violet.copy(alpha = 0.5f), fill = Celestial.GlassPhoto)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(formatTime(pos), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        Text("/ ${formatTime(dur)}", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.labelMedium)
+                        val deltaSign = if (delta >= 0) "+" else "−"
+                        Text(
+                            "$deltaSign${formatTime(kotlin.math.abs(delta))}",
+                            color = if (delta >= 0) Celestial.Aurora else Celestial.Amber,
+                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OrbitalBar(
+                        fraction = if (dur > 0) pos.toFloat() / dur else 0f,
+                        modifier = Modifier.width(170.dp).height(4.dp)
+                    )
+                }
+            }
+            feedback?.let {
+                Text(
+                    it, color = Color.White, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.align(Alignment.Center)
+                        .celestialGlass(RoundedCornerShape(50), borderColor = Celestial.Violet.copy(alpha = 0.55f), fill = Celestial.GlassPhoto)
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                )
+            }
             level?.let { (kind, value) -> LevelBar(kind, value, Modifier.align(if (kind == "brightness") Alignment.CenterStart else Alignment.CenterEnd).safeDrawingPadding().padding(horizontal = 32.dp)) }
             if (resumeChip && !locked) SkipChip(Icons.Filled.Replay, tr(app, "Resumed at ${formatTime(startAt)} · Start over", "استئناف من ${formatTime(startAt)} · من البداية"),
                 Modifier.align(Alignment.BottomStart).safeDrawingPadding().padding(start = 16.dp, bottom = 112.dp)) { player.seekTo(0); resumeChip = false }
         }
+
+        // Translucent Landscape Side Sheet for Playback & Picture Enhancement (keeps video visible while tuning!)
+        if (options && !activity.inPip) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.32f)).clickable { options = false })
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .widthIn(min = 280.dp, max = 330.dp)
+                    .safeDrawingPadding()
+                    .padding(10.dp)
+                    .celestialGlass(RoundedCornerShape(22.dp), borderColor = Color.White.copy(alpha = 0.2f), fill = Celestial.GlassPhoto)
+                    .padding(16.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 8.dp)) {
+                    Text(tr(app, "Cinema Engine", "خيارات التشغيل"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { options = false }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Filled.Close, uiText("Done"), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.size(18.dp))
+                    }
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr(app, "Speed (hold video for 2×)", "السرعة (اضغط مطولاً لـ 2×)"), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    ChoiceRow(listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f), settings.playbackSpeed, { "${it}×" }, darkSurface = true) { speed -> app.library.settings { it.copy(playbackSpeed = speed) } }
+                    Text(tr(app, "Picture fit", "أبعاد الصورة"), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    val fitLabels = mapOf("fit" to uiText("fit"), "fill" to uiText("fill"), "stretch" to uiText("stretch"))
+                    val normalizedResize = if (settings.resizeMode == "original") "stretch" else settings.resizeMode
+                    ChoiceRow(listOf("fit", "fill", "stretch"), normalizedResize, { fitLabels[it] ?: it }, darkSurface = true) { mode -> app.library.settings { it.copy(resizeMode = mode) } }
+                    Text(tr(app, "Picture enhancement", "تحسين الصورة"), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    val enhLabels = ENHANCE_LABELS.mapValues { (_, v) -> uiText(v) }
+                    ChoiceRow(ENHANCE_LABELS.keys.toList(), settings.enhance, { enhLabels[it].orEmpty() }, darkSurface = true) { mode -> app.library.settings { it.copy(enhance = mode) } }
+                    Text(tr(app, "Audio boost (for quiet episodes)", "تضخيم الصوت (للحلقات الهادئة)"), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    val offLbl = tr(app, "Off", "إيقاف")
+                    ChoiceRow(listOf(0, 50, 100, 150, 200), settings.audioBoost, { if (it == 0) offLbl else "+${it}%" }, darkSurface = true) { boost -> app.library.settings { it.copy(audioBoost = boost) } }
+                    Text(tr(app, "Audio and subtitles", "الصوت والترجمة"), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    key(tracksVersion) {
+                        TrackChoices(player, C.TRACK_TYPE_AUDIO)
+                        TrackChoices(player, C.TRACK_TYPE_TEXT)
+                    }
+                    TextButton(onClick = { subtitlePicker.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream", "*/*")) }) { Text(tr(app, "Import SRT / VTT / ASS", "استيراد SRT / VTT / ASS")) }
+                    Text(tr(app, "Subtitle size", "حجم الترجمة"), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    ChoiceRow(listOf(0.8f, 1f, 1.2f, 1.5f), settings.subtitleSize, { "${(it * 100).toInt()}%" }, darkSurface = true) { size -> app.library.settings { it.copy(subtitleSize = size) } }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tr(app, "Subtitle background", "خلفية الترجمة"), style = MaterialTheme.typography.bodySmall, color = Color.White, modifier = Modifier.weight(1f))
+                        Switch(settings.subtitleBackground, { value -> app.library.settings { it.copy(subtitleBackground = value) } })
+                    }
+                    Text(tr(app, "Subtitle delay: ${settings.subtitleDelayMs} ms", "تأخير الترجمة: ${settings.subtitleDelayMs} مللي ثانية"), style = MaterialTheme.typography.labelMedium, color = Color.White.copy(alpha = 0.7f))
+                    Row {
+                        TextButton(onClick = { app.library.settings { it.copy(subtitleDelayMs = (it.subtitleDelayMs - 250).coerceAtLeast(-10_000)) } }) { Text(uiText("−250 ms")) }
+                        TextButton(onClick = { app.library.settings { it.copy(subtitleDelayMs = 0) } }) { Text(uiText("0")) }
+                        TextButton(onClick = { app.library.settings { it.copy(subtitleDelayMs = (it.subtitleDelayMs + 250).coerceAtMost(10_000)) } }) { Text(uiText("+250 ms")) }
+                    }
+                    Text(tr(app, "Burned-in subtitles cannot be changed. External subtitles apply to this playback session.", "لا يمكن تعديل الترجمة المدمجة في الصورة. الترجمة الخارجية تخص جلسة التشغيل الحالية."), style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.55f))
+                }
+                if (status.isNotBlank()) {
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Color.White.copy(alpha = 0.1f))
+                    Text(status, style = MaterialTheme.typography.labelSmall, color = Celestial.Violet)
+                }
+            }
+        }
     }
-    if (options) AlertDialog(onDismissRequest = { options = false }, title = { Text(tr(app, "Playback", "التشغيل")) },
-        text = { Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(tr(app, "Speed (hold the video for 2×)", "السرعة (اضغط مطولاً لسرعة 2×)"))
-            ChoiceRow(listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f), settings.playbackSpeed, { "${it}×" }) { speed -> app.library.settings { it.copy(playbackSpeed = speed) } }
-            Text(tr(app, "Picture fit", "أبعاد الصورة"))
-            ChoiceRow(listOf("fit", "fill", "original"), settings.resizeMode, { it }) { mode -> app.library.settings { it.copy(resizeMode = mode) } }
-            Text(tr(app, "Picture enhancement", "تحسين الصورة"))
-            ChoiceRow(ENHANCE_LABELS.keys.toList(), settings.enhance, { ENHANCE_LABELS[it].orEmpty() }) { mode -> app.library.settings { it.copy(enhance = mode) } }
-            Text(tr(app, "Audio and subtitles", "الصوت والترجمة"))
-            key(tracksVersion) {
-                TrackChoices(player, C.TRACK_TYPE_AUDIO)
-                TrackChoices(player, C.TRACK_TYPE_TEXT)
-            }
-            TextButton(onClick = { subtitlePicker.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream", "*/*")) }) { Text(tr(app, "Import SRT / VTT / ASS", "استيراد SRT / VTT / ASS")) }
-            Text(tr(app, "Subtitle size", "حجم الترجمة"))
-            ChoiceRow(listOf(0.8f, 1f, 1.2f, 1.5f), settings.subtitleSize, { "${(it * 100).toInt()}%" }) { size -> app.library.settings { it.copy(subtitleSize = size) } }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr(app, "Subtitle background", "خلفية الترجمة"), Modifier.weight(1f))
-                Switch(settings.subtitleBackground, { value -> app.library.settings { it.copy(subtitleBackground = value) } })
-            }
-            Text(tr(app, "Subtitle delay: ${settings.subtitleDelayMs} ms", "تأخير الترجمة: ${settings.subtitleDelayMs} مللي ثانية"))
-            Row {
-                TextButton(onClick = { app.library.settings { it.copy(subtitleDelayMs = (it.subtitleDelayMs - 250).coerceAtLeast(-10_000)) } }) { Text(uiText("−250 ms")) }
-                TextButton(onClick = { app.library.settings { it.copy(subtitleDelayMs = 0) } }) { Text(uiText("0")) }
-                TextButton(onClick = { app.library.settings { it.copy(subtitleDelayMs = (it.subtitleDelayMs + 250).coerceAtMost(10_000)) } }) { Text(uiText("+250 ms")) }
-            }
-            Text(tr(app, "Burned-in subtitles cannot be changed. External subtitles apply to this playback session.", "لا يمكن تعديل الترجمة المدمجة في الصورة. الترجمة الخارجية تخص جلسة التشغيل الحالية."), style = MaterialTheme.typography.bodySmall)
-            Text(status, style = MaterialTheme.typography.bodySmall)
-        } }, confirmButton = { TextButton(onClick = { options = false }) { Text(tr(app, "Done", "تم")) } })
 }
 
-/** Vertical level bar shown while swiping brightness (left) or volume (right). */
+/** Frosted vertical level bar shown while swiping brightness (amber) or volume (violet). */
 @Composable
 private fun LevelBar(kind: String, value: Float, modifier: Modifier) {
-    Column(modifier.background(Color(0x99000000), androidx.compose.foundation.shape.RoundedCornerShape(50)).padding(vertical = 14.dp, horizontal = 10.dp),
+    val tint = if (kind == "brightness") Celestial.Amber else Celestial.Violet
+    Column(modifier.celestialGlass(RoundedCornerShape(50), borderColor = tint.copy(alpha = 0.45f), fill = Celestial.GlassPhoto).padding(vertical = 14.dp, horizontal = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(width = 6.dp, height = 140.dp).background(Color(0x40FFFFFF), androidx.compose.foundation.shape.RoundedCornerShape(50)), contentAlignment = Alignment.BottomCenter) {
-            Box(Modifier.fillMaxWidth().fillMaxHeight(value.coerceIn(0f, 1f)).background(Color.White, androidx.compose.foundation.shape.RoundedCornerShape(50)))
+        Box(Modifier.size(width = 6.dp, height = 136.dp).background(Color(0x33FFFFFF), RoundedCornerShape(50)), contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.fillMaxWidth().fillMaxHeight(value.coerceIn(0f, 1f)).background(tint, RoundedCornerShape(50)))
         }
         Icon(if (kind == "brightness") Icons.Filled.LightMode else if (value <= 0f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-            contentDescription = null, tint = Color.White, modifier = Modifier.padding(top = 10.dp).size(20.dp))
+            contentDescription = null, tint = tint, modifier = Modifier.padding(top = 10.dp).size(20.dp))
+    }
+}
+
+/**
+ * Scales PlayerView's content frame using exact video vs screen aspect ratio so Fill & Stretch
+ * eliminate left/right black bars even when Media3 GL VideoEffects (1440p/Sharpen) pillarbox internally.
+ */
+@OptIn(UnstableApi::class)
+private fun applyVideoFit(view: PlayerView, player: ExoPlayer, mode: String) {
+    val frame = view.findViewById<android.view.View>(androidx.media3.ui.R.id.exo_content_frame) ?: return
+    val vw = view.width.toFloat()
+    val vh = view.height.toFloat()
+    if (vw <= 0f || vh <= 0f) {
+        frame.scaleX = 1f
+        frame.scaleY = 1f
+        return
+    }
+    val vs = player.videoSize
+    val vf = player.videoFormat
+    val videoAspect = when {
+        vs.width > 0 && vs.height > 0 -> (vs.width.toFloat() * vs.pixelWidthHeightRatio) / vs.height.toFloat()
+        vf != null && vf.width > 0 && vf.height > 0 -> (vf.width.toFloat() * vf.pixelWidthHeightRatio) / vf.height.toFloat()
+        else -> 16f / 9f
+    }
+    val screenAspect = vw / vh
+    when (mode) {
+        "fill" -> {
+            val scale = maxOf(screenAspect / videoAspect, videoAspect / screenAspect).coerceIn(1f, 3f)
+            frame.scaleX = scale
+            frame.scaleY = scale
+        }
+        "stretch", "original" -> {
+            if (screenAspect >= videoAspect) {
+                frame.scaleX = (screenAspect / videoAspect).coerceIn(1f, 3f)
+                frame.scaleY = 1f
+            } else {
+                frame.scaleX = 1f
+                frame.scaleY = (videoAspect / screenAspect).coerceIn(1f, 3f)
+            }
+        }
+        else -> {
+            frame.scaleX = 1f
+            frame.scaleY = 1f
+        }
     }
 }
 
@@ -303,22 +556,43 @@ private fun formatTime(ms: Long): String {
     return if (total >= 3600) "%d:%02d:%02d".format(total / 3600, total / 60 % 60, total % 60) else "%d:%02d".format(total / 60, total % 60)
 }
 
-/** A compact translucent pill (icon + short label) for skip and unlock actions over the video. */
+/** A frosted translucent pill (icon + short label) for skip, resume, and unlock actions over video. */
 @Composable
 private fun SkipChip(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = androidx.compose.foundation.shape.RoundedCornerShape(50), color = Color(0x99000000),
-        contentColor = Color.White, modifier = modifier) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(label, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge)
-        }
+    Row(
+        modifier = modifier
+            .celestialGlass(RoundedCornerShape(50), borderColor = Color.White.copy(alpha = 0.2f), fill = Celestial.GlassPhoto)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = Celestial.Amber, modifier = Modifier.size(18.dp))
+        Text(label, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Color.White)
     }
 }
 
 @Composable
-fun <T> ChoiceRow(values: List<T>, current: T, label: (T) -> String, onPick: (T) -> Unit) {
-    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(values.size) { index -> val value = values[index]; FilterChip(value == current, { onPick(value) }, { Text(label(value)) }) }
+fun <T> ChoiceRow(values: List<T>, current: T, label: (T) -> String, darkSurface: Boolean = false, onPick: (T) -> Unit) {
+    val idleInk = if (darkSurface) Color.White.copy(alpha = 0.85f) else Celestial.Ink.copy(alpha = 0.82f)
+    val idleFill = if (darkSurface) Color.White.copy(alpha = 0.08f) else Celestial.SubtleFill
+    val idleBorder = if (darkSurface) Color.White.copy(alpha = 0.14f) else Celestial.CardBorder
+    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(values.size) { index ->
+            val value = values[index]
+            val active = value == current
+            Text(
+                label(value),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
+                color = if (active) Celestial.OnViolet else idleInk,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (active) Celestial.Violet else idleFill)
+                    .border(1.dp, if (active) Celestial.Violet else idleBorder, RoundedCornerShape(50))
+                    .clickable { onPick(value) }
+                    .padding(horizontal = 13.dp, vertical = 7.dp)
+            )
+        }
     }
 }
 
@@ -343,7 +617,10 @@ private fun Modifier.playerTouchBlock(): Modifier = pointerInput(Unit) {
 
 @android.annotation.SuppressLint("ClickableViewAccessibility")
 private fun attachPlayerGestures(view: PlayerView, player: ExoPlayer, activity: MainActivity, locked: () -> Boolean,
-                                 seekSeconds: () -> Int, level: (String, Float) -> Unit, show: (String) -> Unit) {
+                                 seekSeconds: () -> Int, level: (String, Float) -> Unit,
+                                 onRipple: (forward: Boolean, seconds: Int) -> Unit,
+                                 onScrub: (Triple<Long, Long, Long>?) -> Unit,
+                                 show: (String) -> Unit) {
     val audio = activity.getSystemService(android.media.AudioManager::class.java)
     val maxVolume = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     var dragging = false; var doubleTap = false; var boosting = false; var speed = 1f
@@ -355,8 +632,8 @@ private fun attachPlayerGestures(view: PlayerView, player: ExoPlayer, activity: 
             doubleTap = true
             val seconds = seekSeconds().coerceIn(5, 60); val amount = seconds * 1000L
             when {
-                e.x < view.width / 3f -> { player.seekTo((player.currentPosition - amount).coerceAtLeast(0)); show("−${seconds}s") }
-                e.x > view.width * 2 / 3f -> { player.seekTo((player.currentPosition + amount).coerceAtMost(player.duration.coerceAtLeast(0))); show("+${seconds}s") }
+                e.x < view.width / 3f -> { player.seekTo((player.currentPosition - amount).coerceAtLeast(0)); onRipple(false, seconds) }
+                e.x > view.width * 2 / 3f -> { player.seekTo((player.currentPosition + amount).coerceAtMost(player.duration.coerceAtLeast(0))); onRipple(true, seconds) }
                 else -> if (player.isPlaying) player.pause() else player.play()
             }
             return true
@@ -367,15 +644,13 @@ private fun attachPlayerGestures(view: PlayerView, player: ExoPlayer, activity: 
             val move = e1.y - e2.y
             val across = e2.x - e1.x
             if (!dragging && !seeking) {
-                // Horizontal: seek. A full screen width moves 90 s; nothing happens until the finger lifts.
                 if (kotlin.math.abs(across) >= 40 && kotlin.math.abs(across) > kotlin.math.abs(move) * 1.5f && player.duration > 0) {
                     seeking = true; seekFrom = player.currentPosition
                 }
             }
             if (seeking) {
                 seekTo = (seekFrom + (across / view.width.coerceAtLeast(1) * 90_000).toLong()).coerceIn(0, player.duration.coerceAtLeast(0))
-                val delta = (seekTo - seekFrom) / 1000
-                show("${formatTime(seekTo)}  (${if (delta >= 0) "+" else "−"}${formatTime(kotlin.math.abs(delta) * 1000)})")
+                onScrub(Triple(seekTo, player.duration.coerceAtLeast(1L), seekTo - seekFrom))
                 return true
             }
             if (!dragging) {
@@ -399,8 +674,11 @@ private fun attachPlayerGestures(view: PlayerView, player: ExoPlayer, activity: 
         if (locked()) return@setOnTouchListener true
         detector.onTouchEvent(event)
         val consumed = dragging || doubleTap || boosting || seeking
-        if (event.actionMasked == MotionEvent.ACTION_UP && seeking) player.seekTo(seekTo)
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) { stopBoost(); dragging = false; doubleTap = false; seeking = false }
+        if (event.actionMasked == MotionEvent.ACTION_UP && seeking) { player.seekTo(seekTo); onScrub(null) }
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            stopBoost(); if (seeking) onScrub(null)
+            dragging = false; doubleTap = false; seeking = false
+        }
         consumed
     }
 }

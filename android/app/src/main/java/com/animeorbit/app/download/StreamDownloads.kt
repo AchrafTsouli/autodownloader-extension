@@ -71,8 +71,8 @@ object StreamStore {
      */
     val httpClient: okhttp3.OkHttpClient = okhttp3.OkHttpClient.Builder()
         .connectionPool(okhttp3.ConnectionPool(48, 5, TimeUnit.MINUTES))
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(18, TimeUnit.SECONDS)
         .build()
 
     fun cache(context: Context): SimpleCache = cache ?: synchronized(this) {

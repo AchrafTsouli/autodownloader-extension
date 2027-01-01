@@ -36,11 +36,12 @@ object Site {
         if (old != origin && (url == old || url.startsWith("$old/"))) origin + url.removePrefix(old) else url
 }
 
-/** Ad and tracker hosts seen on WitAnime pages and host players (23 Nov 2026). */
+/** Ad and tracker hosts seen on WitAnime pages and host players. */
 object AdBlock {
     val HOSTS = listOf(
-        "wingsmob.com", "sleeklyyallaer.com", "a-ads.com", "googletagmanager.com",
-        "google-analytics.com", "doubleclick.net", "googlesyndication.com", "gemius.pl"
+        "wingsmob.com", "sleeklyyallaer.com", "renamereptiliantrance.com", "llvpn.com",
+        "a-ads.com", "googletagmanager.com", "google-analytics.com", "doubleclick.net",
+        "googlesyndication.com", "gemius.pl", "mc.yandex.ru"
     )
 
     fun isBlockedHost(host: String?): Boolean {

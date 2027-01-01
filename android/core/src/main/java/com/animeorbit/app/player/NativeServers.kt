@@ -20,7 +20,7 @@ object NativeServers {
      * yourupload and 4shared by EmbedHosts, yonaplay and videas by PlayerHubs.
      * A removed file on one of them does not count against it.
      */
-    val KNOWN = setOf("hgcloud", "mega", "videa", "videas", "yonaplay", "google", "yourupload", "mail", "mp4upload", "soraplay", "4shared")
+    val KNOWN = setOf("hgcloud", "mega", "videa", "videas", "yonaplay", "uqload", "google", "yourupload", "mail", "mp4upload", "soraplay", "4shared")
 
     /** Servers the app knows it cannot play itself. (MEGA and videa are read by HostStreams since 8 Dec 2026.) */
     val NEVER = emptySet<String>()

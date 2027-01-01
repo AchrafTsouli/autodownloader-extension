@@ -1,8 +1,11 @@
 package com.animeorbit.app.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,7 +13,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -23,10 +30,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.NewReleases
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
@@ -117,7 +126,7 @@ fun nextEpisode(library: LibraryData, f: FollowedAnime): Int? {
     return f.knownEpisodes.sorted().firstOrNull { it !in watched && it > (watched.maxOrNull() ?: 0) }
 }
 
-private val GRID_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp)
+private val GRID_PADDING = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 120.dp)
 
 @Composable
 private fun PosterGrid(content: LazyGridScope.() -> Unit) = LazyVerticalGrid(
@@ -130,7 +139,10 @@ private fun LazyGridScope.header(key: String, content: @Composable () -> Unit) =
     item(key = key, span = { GridItemSpan(maxLineSpan) }, content = { content() })
 
 private fun LazyGridScope.rowTitle(text: String) = header("t-$text") {
-    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 12.dp)) {
+        Box(Modifier.width(3.dp).height(18.dp).clip(RoundedCornerShape(50)).background(Celestial.Violet))
+        Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(start = 8.dp))
+    }
 }
 
 /** Episode cards play; anime cards open the anime page; holding an episode opens its anime. */
@@ -180,35 +192,70 @@ fun SiteRowsScreen(app: OrbitApp, navigator: Navigator, kind: SiteLists.Kind) {
     }
     val rows = home.rows.filter { SiteLists.kind(it) == kind }
     PullToRefreshBox(isRefreshing = refreshing, onRefresh = { attempt++ }, modifier = Modifier.fillMaxSize()) {
-        PosterGrid {
-            when (kind) {
-                SiteLists.Kind.SEASON -> {
-                    if (home.featured.isNotEmpty()) header("featured") { FeaturedPager(home, navigator) }
-                    (seasonal.orEmpty() + rows).forEach { row -> rowTitle(row.title); rowCards(row, library, navigator) }
-                }
-                SiteLists.Kind.MOST_VIEWED -> {
-                    val movies = app.ui.mostViewedMovies
-                    header("switch") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(!movies, { app.ui.mostViewedMovies = false }, { Text(tr(app, "Anime", "أنمي")) })
-                            FilterChip(movies, { app.ui.mostViewedMovies = true }, { Text(tr(app, "Movies", "أفلام")) })
+        Box(Modifier.fillMaxSize()) {
+            CelestialAuraBackdrop(PosterAura(), Modifier.fillMaxWidth().height(210.dp), intensity = 0.22f)
+            PosterGrid {
+                when (kind) {
+                    SiteLists.Kind.SEASON -> {
+                        if (home.featured.isNotEmpty()) header("featured") { FeaturedPager(home, navigator) }
+                        (seasonal.orEmpty() + rows).forEach { row -> rowTitle(row.title); rowCards(row, library, navigator) }
+                    }
+                    SiteLists.Kind.MOST_VIEWED -> {
+                        val movies = app.ui.mostViewedMovies
+                        header("switch") {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .celestialCard(RoundedCornerShape(50))
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(false to tr(app, "Anime", "أنمي"), true to tr(app, "Movies", "أفلام")).forEach { (isM, label) ->
+                                    val active = movies == isM
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (active) Celestial.Violet else Color.Transparent)
+                                            .clickable { app.ui.mostViewedMovies = isM }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                                            color = if (active) Celestial.OnViolet else Celestial.Ink.copy(alpha = 0.72f))
+                                    }
+                                }
+                            }
+                        }
+                        rows.filter { row -> row.episodes.isNotEmpty() && !movies || row.anime.any { it.isMovie == movies } }.forEach { row ->
+                            rowTitle(row.title)
+                            if (!movies) rowCards(row.copy(anime = emptyList()), library, navigator)
+                            rowCards(row.copy(episodes = emptyList()), library, navigator, movies)
                         }
                     }
-                    rows.filter { row -> row.episodes.isNotEmpty() && !movies || row.anime.any { it.isMovie == movies } }.forEach { row ->
-                        rowTitle(row.title)
-                        if (!movies) rowCards(row.copy(anime = emptyList()), library, navigator)
-                        rowCards(row.copy(episodes = emptyList()), library, navigator, movies)
-                    }
-                }
-                SiteLists.Kind.MOVIES -> {
-                    header("browse-movies") {
-                        OutlinedButton(onClick = { app.ui.showBrowse(BrowseFilters(movies = true)); navigator.open(Route.Browse) }) {
-                            Text(tr(app, "Browse all movies with filters", "تصفح كل الأفلام مع التصفية"))
+                    SiteLists.Kind.MOVIES -> {
+                        header("browse-movies") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .celestialCard(RoundedCornerShape(18.dp), borderColor = Celestial.Violet.copy(alpha = 0.35f))
+                                    .clickable { app.ui.showBrowse(BrowseFilters(movies = true)); navigator.open(Route.Browse) }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(Modifier.size(34.dp).clip(CircleShape).background(Celestial.Violet.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Tune, null, tint = Celestial.Violet, modifier = Modifier.size(18.dp))
+                                }
+                                Text(tr(app, "Browse all movies with filters", "تصفح كل الأفلام مع التصفية"),
+                                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text("→", color = Celestial.Violet, fontWeight = FontWeight.Bold)
+                            }
                         }
+                        rows.forEach { row -> rowTitle(row.title); rowCards(row, library, navigator) }
                     }
-                    rows.forEach { row -> rowTitle(row.title); rowCards(row, library, navigator) }
+                    SiteLists.Kind.LATEST -> rows.forEach { row -> rowTitle(row.title); rowCards(row, library, navigator) }
                 }
-                SiteLists.Kind.LATEST -> rows.forEach { row -> rowTitle(row.title); rowCards(row, library, navigator) }
             }
         }
     }
@@ -231,13 +278,32 @@ fun NewEpisodesScreen(app: OrbitApp, navigator: Navigator) {
             tr(app, "New episodes of the anime you follow show up here.", "تظهر هنا الحلقات الجديدة للأنمي الذي تتابعه."))
         return
     }
-    PosterGrid {
-        items(behind, key = { it.slug }) { f ->
-            val next = nextEpisode(library, f)
-            PosterCard(f.title, f.poster, subtitle = next?.let { "الحلقة $it" }, badge = "NEW",
-                onLongClick = { navigator.open(Route.Anime(f.slug, f.isMovie, f.title, f.poster)) }) {
-                if (next != null) navigator.open(Route.Player(EpisodeRef(f.slug, next), f.title, f.poster))
-                else navigator.open(Route.Anime(f.slug, f.isMovie, f.title, f.poster))
+    Box(Modifier.fillMaxSize()) {
+        CelestialAuraBackdrop(PosterAura(primary = Celestial.Aurora), Modifier.fillMaxWidth().height(200.dp), intensity = 0.2f)
+        PosterGrid {
+            header("new-banner") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .celestialCard(RoundedCornerShape(16.dp), borderColor = Celestial.Aurora.copy(alpha = 0.32f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(Celestial.Aurora))
+                    Text(
+                        tr(app, "${behind.size} new episode${if (behind.size > 1) "s" else ""} waiting in your orbit", "${behind.size} حلقات جديدة بانتظارك في مدارك"),
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Celestial.Ink
+                    )
+                }
+            }
+            items(behind, key = { it.slug }) { f ->
+                val next = nextEpisode(library, f)
+                PosterCard(f.title, f.poster, subtitle = next?.let { "الحلقة $it" }, badge = "NEW",
+                    onLongClick = { navigator.open(Route.Anime(f.slug, f.isMovie, f.title, f.poster)) }) {
+                    if (next != null) navigator.open(Route.Player(EpisodeRef(f.slug, next), f.title, f.poster))
+                    else navigator.open(Route.Anime(f.slug, f.isMovie, f.title, f.poster))
+                }
             }
         }
     }
@@ -255,9 +321,23 @@ fun ContinueWatchingScreen(app: OrbitApp, navigator: Navigator) {
             tr(app, "Episodes you stop part-way through wait here.", "تنتظرك هنا الحلقات التي توقفت في منتصفها."))
         return
     }
-    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize()) {
+        CelestialAuraBackdrop(PosterAura(), Modifier.fillMaxWidth().height(200.dp), intensity = 0.2f)
         PosterGrid {
-            header("hint") { Text(uiText("swipe ↓ to remove"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            header("hint") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .celestialCard(RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(tr(app, "${resume.size} in progress", "${resume.size} قيد المشاهدة"),
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = Celestial.Violet)
+                    Text(uiText("swipe ↓ to remove"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             items(resume, key = { it.key }) { p ->
                 SwipeDownToDismiss(onDismiss = {
                     app.library.removeProgress(p.key)
@@ -274,11 +354,11 @@ fun ContinueWatchingScreen(app: OrbitApp, navigator: Navigator) {
                 }
             }
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 96.dp))
     }
 }
 
-/** What was played, newest first (the last 300 the library keeps). */
+/** What was played, newest first (the last 300 the library keeps) — Celestial timeline cards. */
 @Composable
 fun HistoryScreen(app: OrbitApp, navigator: Navigator) {
     val library by rememberLibrary(app) { it }
@@ -289,20 +369,57 @@ fun HistoryScreen(app: OrbitApp, navigator: Navigator) {
         return
     }
     val format = remember { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT) }
-    LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(entries, key = { it.key }) { e ->
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                .combinedClickable(
-                    onLongClick = { navigator.open(Route.Anime(e.slug, e.number == 0, e.title, e.poster)) },
-                    onClick = { navigator.open(Route.Player(e.ref, e.title, e.poster)) }),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                AsyncImage(e.poster, null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(54.dp).height(78.dp).clip(RoundedCornerShape(8.dp)))
-                Column(Modifier.weight(1f)) {
-                    Text(e.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text((if (e.number > 0) "الحلقة ${e.number}" else "فيلم") + " · ${(e.fraction * 100).toInt()}%",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(format.format(java.util.Date(e.updatedAt)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(Modifier.fillMaxSize()) {
+        CelestialAuraBackdrop(PosterAura(), Modifier.fillMaxWidth().height(200.dp), intensity = 0.2f)
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            items(entries, key = { it.key }) { e ->
+                val pct = (e.fraction * 100).toInt().coerceIn(0, 100)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .celestialCard(RoundedCornerShape(18.dp))
+                        .combinedClickable(
+                            onLongClick = { navigator.open(Route.Anime(e.slug, e.number == 0, e.title, e.poster)) },
+                            onClick = { navigator.open(Route.Player(e.ref, e.title, e.poster)) }
+                        )
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AsyncImage(e.poster, null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.width(56.dp).height(80.dp).clip(RoundedCornerShape(12.dp)))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(e.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (e.number > 0) "الحلقة ${e.number}" else "فيلم",
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Celestial.Violet,
+                                modifier = Modifier.clip(RoundedCornerShape(50)).background(Celestial.Violet.copy(alpha = 0.16f)).padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                            Text(
+                                "$pct%",
+                                fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                color = if (pct >= 90) Celestial.Aurora else Celestial.Amber
+                            )
+                        }
+                        OrbitalBar(
+                            fraction = e.fraction,
+                            modifier = Modifier.fillMaxWidth().height(3.dp),
+                            primary = if (pct >= 90) Celestial.Aurora else Celestial.Violet,
+                            secondary = Celestial.Amber
+                        )
+                        Text(format.format(java.util.Date(e.updatedAt)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(Celestial.GlassLight).border(1.dp, Celestial.GlassRim, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, null, tint = Celestial.Violet, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -365,13 +482,16 @@ fun LatestEpisodesScreen(app: OrbitApp, navigator: Navigator) {
             loadMore(); refreshing = false
         }
     }, modifier = Modifier.fillMaxSize()) {
-        LazyVerticalGrid(state = grid, columns = GridCells.Adaptive(110.dp), contentPadding = GRID_PADDING,
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxSize()) {
-            items(state.episodes, key = { it.ref.key }) { e -> EpisodePoster(e, library, navigator) }
-            if (loading) header("loading") { PosterRowPlaceholder() }
-            else if (error != null) header("retry") {
-                OutlinedButton(onClick = { scope.launch { loadMore() } }) { Text(uiText("Retry")) }
+        Box(Modifier.fillMaxSize()) {
+            CelestialAuraBackdrop(PosterAura(), Modifier.fillMaxWidth().height(200.dp), intensity = 0.2f)
+            LazyVerticalGrid(state = grid, columns = GridCells.Adaptive(110.dp), contentPadding = GRID_PADDING,
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize()) {
+                items(state.episodes, key = { it.ref.key }) { e -> EpisodePoster(e, library, navigator) }
+                if (loading) header("loading") { PosterRowPlaceholder() }
+                else if (error != null) header("retry") {
+                    OutlinedButton(onClick = { scope.launch { loadMore() } }, shape = RoundedCornerShape(50)) { Text(uiText("Retry")) }
+                }
             }
         }
     }

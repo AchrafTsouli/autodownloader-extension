@@ -91,10 +91,20 @@ class MainActivity : ComponentActivity() {
         com.animeorbit.app.cast.Casting.engine = engine
         handleIntent(intent)
         setContent {
-            val amoled by com.animeorbit.app.ui.rememberLibrary(application as OrbitApp) { it.settings.amoled }
-            val colors = if (amoled) amoledColors else orbitColors
+            val themeCfg by com.animeorbit.app.ui.rememberLibrary(application as OrbitApp) {
+                Triple(it.settings.themePalette, it.settings.resolvedThemeMode, it.settings.adaptiveAura)
+            }
+            val (paletteId, mode, adaptiveAura) = themeCfg
+            com.animeorbit.app.ui.Celestial.applyTheme(paletteId, mode, adaptiveAura)
+            val palette = com.animeorbit.app.ui.OrbitPalette.byId(paletteId)
+            val colors = com.animeorbit.app.ui.celestialColorScheme(palette, mode)
+            val view = androidx.compose.ui.platform.LocalView.current
+            LaunchedEffect(mode) {
+                val controller = androidx.core.view.WindowInsetsControllerCompat(window, view)
+                controller.isAppearanceLightStatusBars = mode == "light"
+                controller.isAppearanceLightNavigationBars = mode == "light"
+            }
             MaterialTheme(colorScheme = colors) {
-                // Surface sets the light text colour every screen inherits.
                 Surface(Modifier.fillMaxSize(), color = colors.background) { OrbitRoot(this, navigator) }
             }
         }

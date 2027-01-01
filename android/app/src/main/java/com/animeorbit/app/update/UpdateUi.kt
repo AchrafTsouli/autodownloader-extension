@@ -4,13 +4,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -21,8 +22,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.animeorbit.app.OrbitApp
+import com.animeorbit.app.ui.Celestial
+import com.animeorbit.app.ui.OrbitalBar
 import com.animeorbit.app.ui.tr
 import kotlinx.coroutines.launch
 
@@ -46,7 +50,8 @@ fun UpdatePrompt(app: OrbitApp) {
     if (AppUpdates.dismissed == release.version) return
     AlertDialog(
         onDismissRequest = { AppUpdates.dismissed = release.version },
-        title = { Text(tr(app, "Update available: ${release.version}", "تحديث متوفر: ${release.version}")) },
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(tr(app, "Update available: ${release.version}", "تحديث متوفر: ${release.version}"), fontWeight = FontWeight.ExtraBold) },
         text = {
             Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
                 Text(tr(app, "You have ${AppUpdates.installedVersion(context)}. Your library and downloads are kept.",
@@ -54,7 +59,7 @@ fun UpdatePrompt(app: OrbitApp) {
                 if (release.notes.isNotEmpty()) Text(release.notes, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { Button(onClick = { scope.launch { AppUpdates.install(context, release) } }) { Text(tr(app, "Update", "تحديث")) } },
+        confirmButton = { Button(onClick = { scope.launch { AppUpdates.install(context, release) } }, shape = RoundedCornerShape(50)) { Text(tr(app, "Update", "تحديث")) } },
         dismissButton = { TextButton(onClick = { AppUpdates.dismissed = release.version }) { Text(tr(app, "Later", "لاحقاً")) } }
     )
 }
@@ -66,23 +71,32 @@ fun UpdateSection(app: OrbitApp) {
     val scope = rememberCoroutineScope()
     val state = AppUpdates.state
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(tr(app, "Installed: ${AppUpdates.installedVersion(context)}", "المثبت: ${AppUpdates.installedVersion(context)}"))
+        Text(
+            tr(app, "Installed: ${AppUpdates.installedVersion(context)}", "المثبت: ${AppUpdates.installedVersion(context)}"),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold
+        )
         when (state) {
             AppUpdates.State.Idle -> {}
-            AppUpdates.State.Checking -> Text(tr(app, "Checking…", "جارٍ التحقق…"))
-            AppUpdates.State.UpToDate -> Text(tr(app, "You have the latest version.", "لديك أحدث إصدار."))
-            is AppUpdates.State.Available -> Text(tr(app, "Version ${state.release.version} is available.", "الإصدار ${state.release.version} متوفر."))
+            AppUpdates.State.Checking -> Text(tr(app, "Checking…", "جارٍ التحقق…"), color = Celestial.Violet)
+            AppUpdates.State.UpToDate -> Text(tr(app, "You have the latest version.", "لديك أحدث إصدار."), color = Celestial.Aurora)
+            is AppUpdates.State.Available -> Text(tr(app, "Version ${state.release.version} is available.", "الإصدار ${state.release.version} متوفر."), color = Celestial.Amber, fontWeight = FontWeight.Bold)
             is AppUpdates.State.Downloading -> {
-                Text(tr(app, "Downloading ${state.release.version}… ${state.percent}%", "جارٍ تنزيل ${state.release.version}… ${state.percent}%"))
-                LinearProgressIndicator(progress = { state.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                Text(tr(app, "Downloading ${state.release.version}… ${state.percent}%", "جارٍ تنزيل ${state.release.version}… ${state.percent}%"), color = Celestial.Violet)
+                OrbitalBar(fraction = state.percent / 100f, modifier = Modifier.fillMaxWidth().height(5.dp))
             }
-            AppUpdates.State.Installing -> Text(tr(app, "Confirm the installation on the screen Android shows.", "أكّد التثبيت في الشاشة التي يعرضها أندرويد."))
-            is AppUpdates.State.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
+            AppUpdates.State.Installing -> Text(tr(app, "Confirm the installation on the screen Android shows.", "أكّد التثبيت في الشاشة التي يعرضها أندرويد."), color = Celestial.Amber)
+            is AppUpdates.State.Failed -> Text(state.message, color = Celestial.Rose)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (state is AppUpdates.State.Available) Button(onClick = { scope.launch { AppUpdates.install(context, state.release) } }) { Text(tr(app, "Update", "تحديث")) }
-            OutlinedButton(onClick = { scope.launch { AppUpdates.check(context) } },
-                enabled = state !is AppUpdates.State.Checking && state !is AppUpdates.State.Downloading) { Text(tr(app, "Check for updates", "التحقق من التحديثات")) }
+            if (state is AppUpdates.State.Available) Button(onClick = { scope.launch { AppUpdates.install(context, state.release) } }, shape = RoundedCornerShape(50)) {
+                Text(tr(app, "Update", "تحديث"))
+            }
+            OutlinedButton(
+                onClick = { scope.launch { AppUpdates.check(context) } },
+                enabled = state !is AppUpdates.State.Checking && state !is AppUpdates.State.Downloading,
+                shape = RoundedCornerShape(50)
+            ) { Text(tr(app, "Check for updates", "التحقق من التحديثات")) }
         }
     }
 }
